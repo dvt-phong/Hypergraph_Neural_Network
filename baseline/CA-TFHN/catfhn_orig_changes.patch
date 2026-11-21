@@ -1,0 +1,688 @@
+diff --git a/src/dataprocess/0_process_user_activity_logs.py b/src/dataprocess/0_process_user_activity_logs.py
+index 8ced08f..b13e495 100644
+--- a/src/dataprocess/0_process_user_activity_logs.py
++++ b/src/dataprocess/0_process_user_activity_logs.py
+@@ -1,26 +1,41 @@
+ import os
+ import pandas as pd
+-from tqdm import tqdm
+-import gc
+ 
+-input_data_dir = '../../datastore'
+-output_data_dir = '../../datastore'
++# Changed from the original (the "orig" run, the features are the same):
++# - folders from the environment: CATFHN_RAW holds prediction_log/ and course_info.csv, the output
++#   goes to CATFHN_DATA (default: the original '../../datastore' for both);
++# - memory: only the 5 columns used, the text columns as categories, and the dates as datetime64
++#   (normalize() = .dt.date of the original, so time_diff is the same number of days);
++# - speed: the 22 x 35 loop (one groupby over every log row and one merge per action and day, hours on
++#   the 43M rows) is one count per (enrollment, action, day) with the same columns
++#   '<action>_<day>#num' in the same order (action by action, day 0..34 inside), 0 where the
++#   enrollment has no such event. Checked equal to the original loop on a log sample.
++input_data_dir = os.environ.get('CATFHN_RAW', '../../datastore')
++output_data_dir = os.environ.get('CATFHN_DATA', '../../datastore')
+ sta_day = 35
+ 
+-train = pd.read_csv(os.path.join(input_data_dir, 'prediction_log/train_log.csv'))[
+-    ['enroll_id', 'username', 'course_id', 'action', 'time']]
++LOG_TYPES = {'course_id': 'category', 'action': 'category', 'time': str}
++train = pd.read_csv(os.path.join(input_data_dir, 'prediction_log/train_log.csv'),
++                    usecols=['enroll_id', 'username', 'course_id', 'action', 'time'], dtype=LOG_TYPES)
+ train_truth = pd.read_csv(os.path.join(input_data_dir, 'prediction_log/train_truth.csv'), index_col='enroll_id')
+-test = pd.read_csv(os.path.join(input_data_dir, 'prediction_log/test_log.csv'))[
+-    ['enroll_id', 'username', 'course_id', 'action', 'time']]
++test = pd.read_csv(os.path.join(input_data_dir, 'prediction_log/test_log.csv'),
++                   usecols=['enroll_id', 'username', 'course_id', 'action', 'time'], dtype=LOG_TYPES)
+ test_truth = pd.read_csv(os.path.join(input_data_dir, 'prediction_log/test_truth.csv'), index_col='enroll_id')
++train_enroll = list(set(list(train['enroll_id'])))
++test_enroll = list(set(list(test['enroll_id'])))
+ all_truth = pd.concat([train_truth, test_truth])
+-all_log = pd.concat([train, test])
++for c in ['course_id', 'action']:            # same categories in both, so concat keeps them
++    categories = train[c].cat.categories.union(test[c].cat.categories)
++    train[c] = train[c].cat.set_categories(categories)
++    test[c] = test[c].cat.set_categories(categories)
++all_log = pd.concat([train, test], ignore_index=True)
++del train, test
+ 
+ course_info = pd.read_csv(os.path.join(input_data_dir, 'course_info.csv'))
+-course_info['start'] = pd.to_datetime(course_info['start']).dt.date
+-all_log['time'] = pd.to_datetime(all_log['time']).dt.date
+-all_log = pd.merge(all_log, course_info[['course_id', 'start']], how='left', on='course_id')
+-all_log['time_diff'] = (all_log['time'] - all_log['start']).dt.days
++course_start = pd.to_datetime(course_info.set_index('course_id')['start']).dt.normalize()
++all_log['time'] = pd.to_datetime(all_log['time']).dt.normalize()
++start = all_log['course_id'].astype(str).map(course_start)
++all_log['time_diff'] = (all_log['time'] - start).dt.days       # days since the course start
+ 
+ video_action = ['seek_video', 'play_video', 'pause_video', 'stop_video', 'load_video']
+ problem_action = ['problem_get', 'problem_check', 'problem_save', 'reset_problem', 'problem_check_correct',
+@@ -30,33 +45,28 @@ click_action = ['click_info', 'click_courseware', 'click_about', 'click_forum',
+ close_action = ['close_courseware']
+ all_action = video_action + problem_action + forum_action + click_action + close_action
+ 
+-cal_count = 0
+-all_num = None
+ all_action_feat = []
+-for action in tqdm(all_action):
+-    for i in tqdm(range(sta_day)):
+-        action_day_ = ((all_log['action'] == action) & (all_log['time_diff'] == i)).astype(int)
+-        all_log[str(action) + '_' + str(i) + '#num'] = action_day_
+-        action_day_num = all_log.groupby('enroll_id').sum()[[str(action) + '_' + str(i) + '#num']]
+-        if cal_count == 0:
+-            cal_count += 1
+-            all_num = action_day_num
+-        else:
+-            cal_count += 1
+-            all_num = pd.merge(all_num, action_day_num, left_index=True, right_index=True)
+-        del action_day_num
+-        del action_day_
+-        del all_log[str(action) + '_' + str(i) + '#num']
+-        gc.collect()
++for action in all_action:
++    for i in range(sta_day):
+         all_action_feat.append(str(action) + '_' + str(i) + '#num')
+ 
++# count of every (action, day) per enrollment; column k = position of the action · 35 + day
++action_position = {action: k for k, action in enumerate(all_action)}
++kept = all_log['time_diff'].between(0, sta_day - 1) & all_log['action'].isin(all_action)
++column = all_log.loc[kept, 'action'].astype(str).map(action_position) * sta_day \
++    + all_log.loc[kept, 'time_diff'].astype(int)
++counts = pd.crosstab(all_log.loc[kept, 'enroll_id'], column)
++all_num = counts.reindex(index=sorted(all_log['enroll_id'].unique()), columns=range(len(all_action_feat)),
++                         fill_value=0).astype('int64')
++all_num.columns = all_action_feat
++all_num.index.name = 'enroll_id'
++
+ all_num = pd.merge(all_num, all_truth, left_index=True, right_index=True)
+ enroll_info = all_log[['username', 'course_id', 'enroll_id']].drop_duplicates()
+ enroll_info.index = enroll_info['enroll_id']
+ del enroll_info['enroll_id']
+ all_num = pd.merge(all_num, enroll_info, left_index=True, right_index=True)
+-train_enroll = list(set(list(train['enroll_id'])))
+-test_enroll = list(set(list(test['enroll_id'])))
++os.makedirs(output_data_dir, exist_ok=True)
+ all_num.loc[test_enroll].to_csv(os.path.join(output_data_dir, 'test_features_35.csv'))
+ all_num.loc[train_enroll].to_csv(os.path.join(output_data_dir, 'train_features_35.csv'))
+-
++print('train', len(train_enroll), 'test', len(test_enroll), 'columns', all_num.shape[1], flush=True)
+diff --git a/src/dataprocess/1_process_user_contextual_features.py b/src/dataprocess/1_process_user_contextual_features.py
+index 7e6916d..cc42771 100644
+--- a/src/dataprocess/1_process_user_contextual_features.py
++++ b/src/dataprocess/1_process_user_contextual_features.py
+@@ -1,17 +1,39 @@
++import argparse
+ import math
+ import os
+ import pickle as pkl
++import numpy as np
+ import pandas as pd
+ from sklearn.preprocessing import StandardScaler
+ from tqdm import tqdm
+ 
+-input_data_dir = '../../datastore'
+-output_data_dir = '../../datastore'
++# Changed from the original (the "orig" run: every user / course context of the authors is kept):
++# - folders from the environment: CATFHN_RAW holds user_info.csv and course_info.csv, CATFHN_DATA the
++#   output of 0_process_user_activity_logs.py (default: the original '../../datastore');
++# - cluster_label is added: 3_mapping.py, the link prediction and 1_graph_addition_information.py read
++#   it, but the original never built it (KeyError). It is built as in CFIN (same authors' data):
++#   datastore/cluster/user_dict (user -> row) and label_5_10time.npy (row -> cluster 0..4);
++# - gender: the released user_info.csv writes male / female, so the original 'm' / 'f' gave 0 for everyone;
++# - course_category: course_info indexed by course_id; the original indexed by the numeric 'id' and
++#   looked up str(course_id), which never matches, so the category was 0 for every course; the
++#   print of every category is removed;
++# - the features are built once on all enrollments (as the original, on train + test), then written
++#   as train / validation / test of the seed (--split-seed, x59_s<seed>.npz in CATFHN_X: the same
++#   enrollments and labels as M) to CATFHN_DATA/s<seed>/.
++parser = argparse.ArgumentParser()
++parser.add_argument('--split-seed', type=int, required=True)
++arguments = parser.parse_args()
++raw_data_dir = os.environ.get('CATFHN_RAW', '../../datastore')
++input_data_dir = os.environ.get('CATFHN_DATA', '../../datastore')
++output_data_dir = os.path.join(input_data_dir, 's%d' % arguments.split_seed)
++os.makedirs(output_data_dir, exist_ok=True)
++cluster_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'datastore', 'cluster')
++
+ train_feat = pd.read_csv(os.path.join(input_data_dir, 'train_features_35.csv'), index_col=0)
+ test_feat = pd.read_csv(os.path.join(input_data_dir, 'test_features_35.csv'), index_col=0)
+ all_feat = pd.concat([train_feat, test_feat])
+ 
+-user_profile = pd.read_csv(os.path.join(input_data_dir, 'user_info.csv'), index_col='user_id')
++user_profile = pd.read_csv(os.path.join(raw_data_dir, 'user_info.csv'), index_col='user_id')
+ birth_year = user_profile['birth'].to_dict()
+ 
+ 
+@@ -29,9 +51,9 @@ user_gender = user_profile['gender'].to_dict()
+ 
+ 
+ def gender_convert(g):
+-    if g == 'm':
++    if g == 'm' or g == 'male':              # changed: also male / female
+         return 1
+-    elif g == 'f':
++    elif g == 'f' or g == 'female':
+         return 2
+     else:
+         return 0
+@@ -57,7 +79,12 @@ course_enroll_num.columns = ['course_enroll_num']
+ all_feat = pd.merge(all_feat, user_enroll_num, left_on='username', right_index=True)
+ all_feat = pd.merge(all_feat, course_enroll_num, left_on='course_id', right_index=True)
+ 
+-courseinfo = pd.read_csv(os.path.join(input_data_dir, 'course_info.csv'), index_col='id')
++# changed: user cluster, as preprocess.py of CFIN (the original did not build it)
++user_cluster_id = pkl.load(open(os.path.join(cluster_dir, 'user_dict'), 'rb'), encoding='latin1')
++cluster_label = np.load(os.path.join(cluster_dir, 'label_5_10time.npy'))
++all_feat['cluster_label'] = [cluster_label[user_cluster_id[u]] for u in all_feat['username']]
++
++courseinfo = pd.read_csv(os.path.join(raw_data_dir, 'course_info.csv'), index_col='course_id')   # changed: was 'id'
+ en_categorys = ['math', 'physics', 'electrical', 'computer', 'foreign language', 'business', 'economics', 'biology',
+                 'medicine', 'literature', 'philosophy', 'history', 'social science', 'art', 'engineering', 'education',
+                 'environment', 'chemistry']
+@@ -65,7 +92,6 @@ en_categorys = ['math', 'physics', 'electrical', 'computer', 'foreign language',
+ 
+ def category_convert(cc):
+     if isinstance(cc, str):
+-        print(cc)
+         for i, c in zip(range(len(en_categorys)), en_categorys):
+             if cc == c:
+                 return i + 1
+@@ -75,13 +101,22 @@ def category_convert(cc):
+ 
+ category_dict = courseinfo['category'].to_dict()
+ all_feat['course_category'] = [category_convert(category_dict.get(str(x), None)) for x in all_feat['course_id']]
+-act_feats = [c for c in train_feat.columns if 'count' in c or 'time' in c or 'num' in c]
+-pkl.dump(act_feats, open('act_feats.pkl', 'wb'))
+ num_feats = ['age', 'course_enroll_num', 'user_enroll_num']
+ scaler = StandardScaler()
+ newX = scaler.fit_transform(all_feat[num_feats])
+ for i, n_f in tqdm(enumerate(num_feats)):
+     all_feat[n_f] = newX[:, i]
+-all_feat.loc[train_feat.index].to_csv(os.path.join(output_data_dir, 'train_feat_35_final.csv'))
+-all_feat.loc[test_feat.index].to_csv(os.path.join(output_data_dir, 'test_feat_35_final.csv'))
+ 
++# changed: train / validation / test of the seed instead of the official train / test
++x_name = os.environ.get('CATFHN_X_NAME', 'x59')
++split_data = np.load(os.path.join(os.environ.get('CATFHN_X', input_data_dir), '%s_s%d.npz' % (x_name, arguments.split_seed)))
++missing = np.setdiff1d(split_data['enroll_id'], all_feat.index.values)
++if len(missing) > 0:
++    raise SystemExit('%d enrollments of the split have no features (e.g. %s)' % (len(missing), missing[:5]))
++if not np.array_equal(all_feat.loc[split_data['enroll_id'], 'truth'].values, split_data['label']):
++    raise SystemExit('labels of the features and of the split differ')
++all_feat.index.name = 'enroll_id'
++for split in ['train', 'validation', 'test']:
++    ids = split_data['enroll_id'][split_data['split'] == split]
++    all_feat.loc[ids].to_csv(os.path.join(output_data_dir, '%s_feat_35_final.csv' % split))
++    print(split, len(ids), flush=True)
+diff --git a/src/dataprocess/3_mapping.py b/src/dataprocess/3_mapping.py
+index 7545ba5..4574667 100644
+--- a/src/dataprocess/3_mapping.py
++++ b/src/dataprocess/3_mapping.py
+@@ -1,22 +1,32 @@
++import argparse
+ import os
+ import pandas as pd
+ import torch
+ from sklearn.preprocessing import StandardScaler
+ 
+-input_data_dir = '../../datastore'
+-output_data_dir = '../../datastore'
++# changed: files of one seed (--split-seed, folder CATFHN_DATA/s<seed>/) with a validation part
++parser = argparse.ArgumentParser()
++parser.add_argument('--split-seed', type=int, required=True)
++arguments = parser.parse_args()
++input_data_dir = os.path.join(os.environ.get('CATFHN_DATA', '../../datastore'), 's%d' % arguments.split_seed)
++output_data_dir = input_data_dir
+ train = pd.read_csv(os.path.join(input_data_dir, 'train_feat_35_final.csv'))[
+     ['enroll_id', 'username', 'age', 'gender', 'education', 'cluster_label', 'user_enroll_num', 'course_id',
+      'course_enroll_num',
+      'course_category', 'truth']]
+ train['tt_label'] = ['train'] * len(train)
++valid = pd.read_csv(os.path.join(input_data_dir, 'validation_feat_35_final.csv'))[
++    ['enroll_id', 'username', 'age', 'gender', 'education', 'cluster_label', 'user_enroll_num', 'course_id',
++     'course_enroll_num',
++     'course_category', 'truth']]
++valid['tt_label'] = ['validation'] * len(valid)
+ test = pd.read_csv(os.path.join(input_data_dir, 'test_feat_35_final.csv'))[
+     ['enroll_id', 'username', 'age', 'gender', 'education', 'cluster_label', 'user_enroll_num', 'course_id',
+      'course_enroll_num',
+      'course_category', 'truth']]
+ test['tt_label'] = ['test'] * len(test)
+ 
+-all_log = pd.concat([train, test])
++all_log = pd.concat([train, valid, test])
+ user_feat = all_log[['username', 'age', 'gender', 'education', 'cluster_label', 'user_enroll_num']].drop_duplicates(
+     subset=['username'])
+ unique_user_id = user_feat['username'].unique()
+diff --git a/src/graphgeneration/0_create_strong_classmates_graph.py b/src/graphgeneration/0_create_strong_classmates_graph.py
+index afc8da7..f3adbdd 100644
+--- a/src/graphgeneration/0_create_strong_classmates_graph.py
++++ b/src/graphgeneration/0_create_strong_classmates_graph.py
+@@ -1,3 +1,4 @@
++import argparse
+ import os
+ import torch
+ import pandas as pd
+@@ -10,9 +11,13 @@ from torch_geometric.data import Data
+ 
+ sim_threshold = 0.95
+ 
++# changed: files of one seed (--split-seed, folder s<seed>/)
++parser = argparse.ArgumentParser()
++parser.add_argument('--split-seed', type=int, required=True)
++arguments = parser.parse_args()
+ device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+-input_data_dir = '../../datastore'
+-dict_dir = '../../datastore'
++input_data_dir = os.path.join(os.environ.get('CATFHN_DATA', '../../datastore'), 's%d' % arguments.split_seed)
++dict_dir = input_data_dir
+ 
+ all_log = pd.read_csv(os.path.join(input_data_dir, 'graph_mapping.csv'))
+ all_log_copy = all_log.sort_values('record_graph_id')
+@@ -24,7 +29,7 @@ link_predict_matrix = np.load(os.path.join(dict_dir, 'link_predict_matrix.npy'))
+ data_all = all_log.groupby(['course_id'])
+ user_feat_matrix = torch.tensor([user_feat_dict[int(username)] for username in all_log_copy['username']],
+                                 dtype=torch.float)
+-user_select_courses_mean_df = all_log.groupby(['username'])
++user_select_courses_mean_df = all_log.groupby('username')   # changed: 'username', not ['username'] (newer pandas gives a tuple key)
+ user_course_feat_dict = dict()
+ 
+ for data in tqdm(user_select_courses_mean_df):
+@@ -42,6 +47,9 @@ node_y = torch.tensor(list(all_log_copy['truth']), dtype=torch.long)
+ train_df = all_log_copy[all_log_copy['tt_label'] == 'train']
+ train_mask = torch.tensor(list(train_df['record_graph_id']), dtype=torch.long)
+ train_truth = torch.tensor(list(train_df['truth']), dtype=torch.long)
++valid_df = all_log_copy[all_log_copy['tt_label'] == 'validation']   # changed: validation part
++val_mask = torch.tensor(list(valid_df['record_graph_id']), dtype=torch.long)
++val_truth = torch.tensor(list(valid_df['truth']), dtype=torch.long)
+ test_df = all_log_copy[all_log_copy['tt_label'] == 'test']
+ test_mask = torch.tensor(list(test_df['record_graph_id']), dtype=torch.long)
+ test_truth = torch.tensor(list(test_df['truth']), dtype=torch.long)
+@@ -75,10 +83,13 @@ Sim_Graph = Data(edge_index=edge_index)
+ Sim_Graph.labels = node_y
+ Sim_Graph.enhanced_context = node_features
+ Sim_Graph.n_id = node_index
++Sim_Graph.enroll_id = torch.tensor(list(all_log_copy['enroll_id']), dtype=torch.long)   # changed: to write predictions
+ Sim_Graph.train_mask = train_mask
+ Sim_Graph.train_truth = train_truth
++Sim_Graph.val_mask = val_mask
++Sim_Graph.val_truth = val_truth
+ Sim_Graph.test_mask = test_mask
+ Sim_Graph.test_truth = test_truth
+ 
+-with open(os.path.join(input_data_dir,'StrongClassmatesGraph.pkl', 'wb')) as f:
++with open(os.path.join(input_data_dir, 'StrongClassmatesGraph.pkl'), 'wb') as f:   # changed: 'wb' was inside os.path.join
+     pkl.dump(Sim_Graph, f)
+\ No newline at end of file
+diff --git a/src/graphgeneration/1_graph_addition_information.py b/src/graphgeneration/1_graph_addition_information.py
+index c332ac8..6969cf4 100644
+--- a/src/graphgeneration/1_graph_addition_information.py
++++ b/src/graphgeneration/1_graph_addition_information.py
+@@ -1,3 +1,4 @@
++import argparse
+ import os
+ import numpy as np
+ from tqdm import tqdm
+@@ -7,15 +8,21 @@ import torch
+ import pandas as pd
+ from sklearn.preprocessing import StandardScaler
+ 
++# changed: files of one seed (--split-seed, folder CATFHN_DATA/s<seed>/) with a validation part; the
++# context (org_context, 7 columns) and the 35 x 22 action counts (seq_feat) are the original ones
++parser = argparse.ArgumentParser()
++parser.add_argument('--split-seed', type=int, required=True)
++arguments = parser.parse_args()
+ device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+-input_dir = '../../datastore'
+-graph_dir = '../../datastore'
++input_dir = os.path.join(os.environ.get('CATFHN_DATA', '../../datastore'), 's%d' % arguments.split_seed)
++graph_dir = input_dir
+ 
+ with open(os.path.join(graph_dir, 'StrongClassmatesGraph.pkl'), 'rb') as f:
+     graph = pkl.load(f)
+ train = pd.read_csv(os.path.join(input_dir, 'train_feat_35_final.csv'))
++valid = pd.read_csv(os.path.join(input_dir, 'validation_feat_35_final.csv'))
+ test = pd.read_csv(os.path.join(input_dir, 'test_feat_35_final.csv'))
+-all_log = pd.concat([train, test])
++all_log = pd.concat([train, valid, test])
+ 
+ mapping_graph_log = pd.read_csv(os.path.join(input_dir, 'graph_mapping.csv'))
+ 
+@@ -65,5 +72,5 @@ seq_feat = torch.from_numpy(all_log[all_action_feat].values).to(torch.float)
+ seq_feat = seq_feat.view(len(all_log), sta_day, -1)
+ graph.seq_feat = seq_feat
+ 
+-with open(os.path.join(input_dir, 'StrongClassmatesGraph.pkl', 'wb')) as f:
++with open(os.path.join(input_dir, 'StrongClassmatesGraph.pkl'), 'wb') as f:   # changed: 'wb' was inside os.path.join
+     pkl.dump(graph, f)
+diff --git a/src/linkprediction/linkprediction_models.py b/src/linkprediction/linkprediction_models.py
+index 141aa64..604fe60 100644
+--- a/src/linkprediction/linkprediction_models.py
++++ b/src/linkprediction/linkprediction_models.py
+@@ -1,4 +1,6 @@
++import argparse
+ import os
++import random
+ import torch
+ import torch.nn.functional as F
+ import torch_geometric.transforms as T
+@@ -13,19 +15,33 @@ from torch_geometric.loader import LinkNeighborLoader, NeighborLoader
+ from sklearn.metrics import roc_auc_score
+ from sklearn.preprocessing import StandardScaler
+ 
++# changed: files of one seed (--split-seed, folder CATFHN_DATA/s<seed>/) with a validation part; the
++# seed also seeds torch, numpy and random (RandomLinkSplit and the loaders were not seeded in the
++# original). The user (age, gender, education, cluster, user_enroll_num) and course (enroll_num,
++# category) features are the original ones.
++parser = argparse.ArgumentParser()
++parser.add_argument('--split-seed', type=int, required=True)
++arguments = parser.parse_args()
++random.seed(arguments.split_seed)
++np.random.seed(arguments.split_seed)
++torch.manual_seed(arguments.split_seed)
++
+ device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+-input_data_dir = '../../datastore'
+-output_data_dir = '../../datastore'
+-model_save_dir = '../../datastore'
++input_data_dir = os.path.join(os.environ.get('CATFHN_DATA', '../../datastore'), 's%d' % arguments.split_seed)
++output_data_dir = input_data_dir
++model_save_dir = input_data_dir
+ threshold = 0.6
+ 
+ train = pd.read_csv(os.path.join(input_data_dir, 'train_feat_35_final.csv'))[
+     ['username', 'age', 'gender', 'education', 'cluster_label', 'user_enroll_num', 'course_id', 'course_enroll_num',
+      'course_category']]
++valid = pd.read_csv(os.path.join(input_data_dir, 'validation_feat_35_final.csv'))[
++    ['username', 'age', 'gender', 'education', 'cluster_label', 'user_enroll_num', 'course_id', 'course_enroll_num',
++     'course_category']]
+ test = pd.read_csv(os.path.join(input_data_dir, 'test_feat_35_final.csv'))[
+     ['username', 'age', 'gender', 'education', 'cluster_label', 'user_enroll_num', 'course_id', 'course_enroll_num',
+      'course_category']]
+-all_log = pd.concat([train, test])
++all_log = pd.concat([train, valid, test])
+ user_feat = all_log[['username', 'age', 'gender', 'education', 'cluster_label', 'user_enroll_num']].drop_duplicates(
+     subset=['username'])
+ unique_user_id = user_feat['username'].unique()
+@@ -90,7 +106,9 @@ train_loader = LinkNeighborLoader(
+     num_neighbors=[3, 90],
+     neg_sampling_ratio=3,
+     edge_label_index=(('user', 'enroll', 'course'), edge_label_index),
+-    edge_label=edge_label,
++    # changed: no edge_label here. With negative sampling, PyG 2.1 shifts given labels by 1 (0 = negative),
++    # so the all-ones train labels became 2 and the BCE loss fell without bound (-4.7e9 by epoch 7).
++    # Without edge_label the loader labels positives 1 and sampled negatives 0, as the BCE expects.
+     batch_size=256,
+     shuffle=True,
+ )
+diff --git a/src/models.py b/src/models.py
+index 4a01cf1..343caa2 100644
+--- a/src/models.py
++++ b/src/models.py
+@@ -182,7 +182,7 @@ class LGB(nn.Module):
+             act_sum_by_action = torch.sum(x, dim=1).view(batch_size, 1, -1)
+             x = torch.cat((x, act_sum_by_action), dim=1)
+             x = x.view(batch_size, 1, -1)
+-            if i == 1:
++            if i == 0:   # changed: was i == 1, so week 0 hit torch.cat((None, x)) and the original crashed
+                 lstm_input = x
+             else:
+                 lstm_input = torch.cat((lstm_input, x), dim=1)
+diff --git a/train.py b/train.py
+index 768b97d..b85ddf1 100644
+--- a/train.py
++++ b/train.py
+@@ -1,6 +1,9 @@
+ import argparse
++import csv
+ import os
+ import pickle
++import random
++import time
+ import torch
+ import numpy as np
+ 
+@@ -8,26 +11,59 @@ from torch import optim
+ from src.models import *
+ from torch_geometric.loader import NeighborLoader
+ from tqdm import tqdm
+-from sklearn.metrics import roc_auc_score, f1_score, precision_score, recall_score
++from sklearn.metrics import roc_auc_score, precision_recall_fscore_support
++
++# Changed from the original, the "orig" run: the full CA-TFHN with every input of the authors (35 x 22
++# daily action counts, user / course context of 7 columns, link-prediction context of 32 columns,
++# strong-classmates graph), their model and hyperparameters (param_dict of the original). Only:
++# - the graph of one seed (datastore/s<seed>/StrongClassmatesGraph.pkl) with train / val / test
++#   masks; -r is both the split seed and the training seed (the original took -r but never used it);
++# - as the original, 15 epochs without early stopping and the last epoch is scored; the validation
++#   AUC is printed after every epoch instead of the test metrics, and validation and test are
++#   scored once at the end;
++# - predictions and metrics (AUC, precision, recall, F1 at threshold 0.5, as the original) are
++#   written like baseline/ML;
++# - num_nodes is set: PyG 2.1 cannot infer it (no 'x') and takes max(edge_index) + 1, so when the last
++#   nodes have no edge the loader does not slice labels / features per batch (split 111);
++# - a dead model is re-initialised with seed r + 1000·k (at most -max-restarts times). The classifier
++#   is 16 -> 16 -> 8 -> 4 -> 1 with ReLU, and its input hardly differs between enrollments at
++#   initialisation, so for some seeds every unit of a ReLU layer is 0 for every enrollment (seed 1:
++#   4/4 units of the last layer); then the gradient is 0, only the output bias learns and the AUC
++#   stays 0.5. Checked twice: at initialisation (every classifier ReLU layer needs a unit > 0 on the
++#   first validation batch) and after epoch 1 (the validation p must not be constant: std ≥ 1e-6).
+ 
+ myparser = argparse.ArgumentParser(description='optional parameters')
+-myparser.add_argument('-indir', type=str, help='input dir (default: current dir)', default='.')
++myparser.add_argument('-indir', type=str, help='input dir (default: datastore)', default='datastore')
+ myparser.add_argument('-outdir', type=str, help='output dir (default: current dir)', default='.')
+ myparser.add_argument('-e', type=int, default=15, help='epoch (default: 15)')
+-myparser.add_argument('-r', type=int, default=0, help='random seed (default: 0)')
++myparser.add_argument('-r', type=int, default=1, help='split seed and random seed')
+ myparser.add_argument('-lr', type=float, default=1e-4, help='learning rate (default: 1e-4)')
++myparser.add_argument('-smoke-batches', type=int, default=0, help='only this many train batches per epoch')
++myparser.add_argument('-max-restarts', type=int, default=5, help='re-initialisations of a dead model')
+ 
+ args = myparser.parse_args()
++random.seed(args.r)
++np.random.seed(args.r)
++torch.manual_seed(args.r)
+ 
+ device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+-input_dir = os.path.abspath(os.path.expanduser(str(args.indir)))
++input_dir = os.path.join(os.path.abspath(os.path.expanduser(str(args.indir))), 's%d' % args.r)
+ output_dir = os.path.abspath(os.path.expanduser(str(args.outdir)))
++os.makedirs(output_dir, exist_ok=True)
+ epoch_num = args.e
+ learning_rate = args.lr
++THRESHOLD = 0.5                              # ŷ = 1[p ≥ 0.5], as the original test()
++DEAD_STD = 1e-6                              # dead model: std of validation p < 1e-6 after epoch 1 (constant p)
++METRICS = ("auc", "precision", "recall", "f1")
++RESULT_COLUMNS = ("time", "model", "seed", "restarts", "best_epoch", "epochs_run",
++                  "val_auc", "val_precision", "val_recall", "val_f1",
++                  "test_auc", "test_precision", "test_recall", "test_f1", "minutes")
++started_at = time.time()
+ 
+ # load the graph
+ with open(os.path.join(input_dir, 'StrongClassmatesGraph.pkl'), 'rb') as f:
+     graph = pickle.load(f)
++graph.num_nodes = len(graph.labels)          # not max(edge_index) + 1, which misses trailing isolated nodes
+ graph = graph.to(device)
+ 
+ # create graph loader
+@@ -39,13 +75,20 @@ train_loader = NeighborLoader(
+     shuffle=True
+ )
+ 
+-test_loader = NeighborLoader(
+-    data=graph,
+-    num_neighbors=[8, 4],
+-    input_nodes=graph.test_mask,
+-    batch_size=128,
+-    shuffle=True
+-)
++
++# Loader over one evaluation mask, in mask order.
++def eval_loader(mask):
++    return NeighborLoader(
++        data=graph,
++        num_neighbors=[8, 4],
++        input_nodes=mask,
++        batch_size=128,
++        shuffle=False
++    )
++
++
++val_loader = eval_loader(graph.val_mask)
++test_loader = eval_loader(graph.test_mask)
+ 
+ # set the hyper parameters
+ param_dict = dict({
+@@ -68,17 +111,71 @@ param_dict = dict({
+     # DNN
+     'dnn_input_f1': 16, 'dnn_hidden_f1': 16, 'dnn_hidden_f2': 8, 'dnn_hidden_f3': 4, 'dnn_output': 1
+ })
+-# create the model
+-model = LGB(param_dict)
+-model = model.to(device)
+ 
+-# select the optimizer
+-optimizer = optim.Adam(model.parameters(), lr=learning_rate)
+ 
+-# train
+-for epoch in range(epoch_num):
++# Model and optimizer initialised with one seed.
++def build_model(seed):
++    torch.manual_seed(seed)
++    new_model = LGB(param_dict).to(device)
++    return new_model, optim.Adam(new_model.parameters(), lr=learning_rate)
++
++
++# Number of live units (> 0 for at least one enrollment of the first validation batch) of every
++# classifier ReLU layer.
++def alive_units(new_model):
++    inputs = []
++
++    # Keep the input of the classifier (all_mean_feat).
++    def keep_input(module, module_inputs, module_output):
++        inputs.append(module_inputs[0])
++
++    hook = new_model.classifier.register_forward_hook(keep_input)
++    new_model.eval()
++    with torch.no_grad():
++        new_model(next(iter(val_loader)))
++        hook.remove()
++        x = inputs[0]
++        counts = []
++        for layer in new_model.classifier.dnn:
++            x = layer(x)
++            if isinstance(layer, nn.ReLU):
++                counts.append(int((x > 0).any(dim=0).sum()))
++    return counts
++
++
++# Initialise; re-initialise while a classifier ReLU layer has no live unit.
++restarts = 0
++model, optimizer = build_model(args.r)
++units = alive_units(model)
++while min(units) == 0 and restarts < args.max_restarts:
++    restarts += 1
++    print(f"[seed {args.r}] dead classifier at initialisation (live ReLU units {units}); "
++          f"restart {restarts} with seed {args.r + 1000 * restarts}", flush=True)
++    model, optimizer = build_model(args.r + 1000 * restarts)
++    units = alive_units(model)
++print(f"[seed {args.r}] live classifier ReLU units at initialisation: {units}", flush=True)
++
++
++# Dropout probability, label and graph node id of every node of one loader.
++def predict(loader):
++    model.eval()
++    preds, truths, node_ids = [], [], []
++    for sub_graph in loader:
++        with torch.no_grad():
++            batch_size = sub_graph['batch_size']
++            preds.append(torch.sigmoid(model(sub_graph)).view(-1).cpu())              # p = σ(logit)
++            truths.append(sub_graph['labels'][:batch_size].view(-1).cpu())
++            node_ids.append(sub_graph['n_id'][:batch_size].view(-1).cpu())
++    return torch.cat(preds).numpy(), torch.cat(truths).numpy(), torch.cat(node_ids).numpy()
++
++
++# train epoch_num epochs; validation AUC after each epoch (printed only); restart a model dead after epoch 1
++epoch = 0
++while epoch < epoch_num:
++    epoch += 1
++    model.train()
+     total_loss, total_examples = 0, 0
+-    for sub_graph in tqdm(train_loader):
++    for step, sub_graph in enumerate(tqdm(train_loader), start=1):
+         optimizer.zero_grad()
+         pred = model(sub_graph)
+         batch_size = sub_graph['batch_size']
+@@ -88,31 +185,44 @@ for epoch in range(epoch_num):
+         optimizer.step()
+         total_loss += float(loss) * pred.numel()
+         total_examples += pred.numel()
+-    print(f"Epoch: {epoch:03d}, Loss: {total_loss / total_examples:.4f}")
++        if args.smoke_batches and step >= args.smoke_batches:
++            break
++    prob, truth, _ = predict(val_loader)
++    if epoch == 1 and prob.std() < DEAD_STD and restarts < args.max_restarts:
++        restarts += 1
++        print(f"[seed {args.r}] dead model after epoch 1 (validation p = {prob.mean():.4f} for all, "
++              f"std {prob.std():.1e}); restart {restarts} with seed {args.r + 1000 * restarts}", flush=True)
++        model, optimizer = build_model(args.r + 1000 * restarts)
++        epoch = 0
++        continue
++    val_auc = roc_auc_score(truth, prob)
++    print(f"[seed {args.r}] Epoch: {epoch:03d}, Loss: {total_loss / total_examples:.4f}, "
++          f"valid-auc={val_auc:.4f}", flush=True)
+ 
+-    preds = []
+-    ground_truths = []
+-    for sub_graph in tqdm(test_loader):
+-        with torch.no_grad():
+-            batch_size = sub_graph['batch_size']
+-            pred = model(sub_graph)
+-            preds.append(pred)
+-            truth = sub_graph['labels'][:batch_size].view(-1, 1)
+-            ground_truths.append(truth)
+-    pred = torch.cat(preds, dim=0).cpu()
+-    pred_label = torch.sigmoid(pred).numpy()
+-    pred_label[pred_label < 0.5] = 0
+-    pred_label[pred_label >= 0.5] = 1
+-    ground_truth = torch.cat(ground_truths, dim=0).cpu().numpy()
+-
+-    acc = np.sum(pred_label == ground_truth) / len(ground_truth)
+-    precision = precision_score(ground_truth, pred_label)
+-    recall = recall_score(ground_truth, pred_label)
+-    auc = roc_auc_score(ground_truth, pred)
+-    f1 = f1_score(ground_truth, pred_label)
+-
+-    print(f"Epoch: {epoch:03d}, Test ACC: {acc:.4f}")
+-    print(f"Epoch: {epoch:03d}, Test Precision: {precision:.4f}")
+-    print(f"Epoch: {epoch:03d}, Test Recall: {recall:.4f}")
+-    print(f"Epoch: {epoch:03d}, Test AUC: {auc:.4f}")
+-    print(f"Epoch: {epoch:03d}, Test F1: {f1:.4f}")
++# score validation and test once, with the weights of the last epoch
++enroll_ids = graph.enroll_id.cpu().numpy()                                   # record_graph_id -> enroll_id
++row = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "model": "CA-TFHN-orig", "seed": args.r, "restarts": restarts,
++       "best_epoch": epoch, "epochs_run": epoch}
++for split, prefix, loader in (('validation', 'val', val_loader), ('test', 'test', test_loader)):
++    prob, truth, node_ids = predict(loader)
++    # P = TP/(TP + FP), R = TP/(TP + FN), F1 = 2·P·R/(P + R) of the dropout class, ŷ = 1[p ≥ 0.5]
++    precision, recall, f1, _ = precision_recall_fscore_support(truth, prob >= THRESHOLD, labels=[1], zero_division=0)
++    row[prefix + "_auc"] = float(roc_auc_score(truth, prob))                 # AUC = P(p_dropout > p_non-dropout)
++    row[prefix + "_precision"] = float(precision[0])
++    row[prefix + "_recall"] = float(recall[0])
++    row[prefix + "_f1"] = float(f1[0])
++    with open(os.path.join(output_dir, 'seed%d_%s.csv' % (args.r, split)), 'w', newline='', encoding='utf-8') as output:
++        writer = csv.writer(output)
++        writer.writerow(('split', 'enroll_id', 'label', 'prob'))
++        for node_id, label, p in zip(node_ids, truth, prob):
++            writer.writerow((split, int(enroll_ids[node_id]), int(label), '%.8f' % p))
++    print(f"[seed {args.r}] {split}: " + ", ".join(f"{name}={row[prefix + '_' + name]:.4f}" for name in METRICS), flush=True)
++row["minutes"] = (time.time() - started_at) / 60
++
++results_path = os.path.join(output_dir, 'results.csv')
++is_new = not os.path.exists(results_path)
++with open(results_path, 'a', newline='', encoding='utf-8') as output:
++    writer = csv.DictWriter(output, fieldnames=RESULT_COLUMNS)
++    if is_new:
++        writer.writeheader()
++    writer.writerow({k: ('%.6f' % v if isinstance(v, float) else v) for k, v in row.items()})

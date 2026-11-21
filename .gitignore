@@ -22,6 +22,9 @@ dist/
 /baseline/CFIN/dropout_prediction/
 /baseline/CA-TFHN/code/
 /baseline/MST-GCN/code/
+/baseline/CFIN/dropout_prediction_orig/
+/baseline/CA-TFHN/code_orig/
+/baseline/MST-GCN/code_orig/
 /baseline/CFIN/.tools/
 /baseline/CFIN/.python/
 !/baseline/new_dataset/

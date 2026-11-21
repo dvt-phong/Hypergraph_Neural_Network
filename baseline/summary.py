@@ -22,7 +22,8 @@ import pandas as pd
 from sklearn.metrics import precision_recall_curve, precision_recall_fscore_support, roc_auc_score
 
 ROOT = Path(__file__).resolve().parents[1]
-MODELS = ("LR", "SVM", "XGBoost", "CFIN", "CA-TFHN", "MST-GCN")
+# *_orig: the full baselines with every input of the authors (VARIANT=orig of the run scripts, XuetangX)
+MODELS = ("LR", "SVM", "XGBoost", "CFIN", "CA-TFHN", "MST-GCN", "CFIN_orig", "CA-TFHN_orig", "MST-GCN_orig")
 SEEDS = (1, 11, 111, 1111, 11111)
 METRICS = ("auc", "precision", "recall", "f1")
 
@@ -101,7 +102,7 @@ if __name__ == "__main__":
             seed_row.update(score)
             seed_rows.append(seed_row)
         if not scores:
-            print(f"{model:8s} no predictions yet")
+            print(f"{model:12s} no predictions yet")
             continue
 
         row = {"model": model, "seeds": len(scores), "threshold_rule": rule}
@@ -122,7 +123,7 @@ if __name__ == "__main__":
         else:
             row["check"] = "ok"
         rows.append(row)
-        print(f"{model:8s} " + "   ".join(texts) + f"   ({row['seeds']} seeds; {row['check']})")
+        print(f"{model:12s} " + "   ".join(texts) + f"   ({row['seeds']} seeds; {row['check']})")
 
     if rows:
         pd.DataFrame(rows).to_csv(arguments.results_dir / "summary.csv", index=False, float_format="%.6f")

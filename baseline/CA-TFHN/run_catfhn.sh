@@ -15,11 +15,28 @@
 #   -> code/datastore/oulad/s<seed>/, outputs/oulad/baselines/CA-TFHN/
 #   OULAD trains 103 epochs instead of 15: the same number of updates as the authors' 15 epochs on
 #   XuetangX (15 x 529 batches / 77 batches = 103; docs/PLAN_CATFHN_OULAD_v2.md).
+# Full CA-TFHN, nothing turned off (XuetangX only): VARIANT=orig, own clone code_orig/ and patch
+#   catfhn_orig_changes.patch. The authors' inputs from the raw logs: 35 days x 22 action counts,
+#   user / course context (age, gender, education, cluster, enroll numbers, category), the
+#   link-prediction context and the strong-classmates graph, param_dict of the original, 15 epochs;
+#   only the split is the 60/10/30 of the seed.
+#   VARIANT=orig bash baseline/CA-TFHN/run_catfhn.sh setup
+#   VARIANT=orig bash baseline/CA-TFHN/run_catfhn.sh features   # raw logs -> code_orig/datastore/, then per seed s<seed>/
+#   VARIANT=orig bash baseline/CA-TFHN/run_catfhn.sh smoke|full # -> outputs/baselines/CA-TFHN_orig/
 set -eo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-CODE="$HERE/code"
 DATASET="${DATASET:-xuetangx}"                       # xuetangx or oulad (docs/PLAN_OULAD_M_BASELINE.md)
+VARIANT="${VARIANT:-x59}"                            # x59 (X59 only) or orig (every input of the authors)
+CODE="$HERE/code"; PATCH="$HERE/catfhn_changes.patch"
+if [ "$VARIANT" = "orig" ]; then
+    [ "$DATASET" = "xuetangx" ] || { echo "VARIANT=orig exists for XuetangX only"; exit 1; }
+    CODE="$HERE/code_orig"; PATCH="$HERE/catfhn_orig_changes.patch"
+    source "$HERE/../orig_raw.sh"
+    export CATFHN_RAW="$RAW_DIR"
+elif [ "$VARIANT" != "x59" ]; then
+    echo "VARIANT must be x59 or orig"; exit 1
+fi
 if [ "$DATASET" = "oulad" ]; then
     X_DIR="$ROOT/data/processed/oulad"; X_NAME=x55; OUT="$ROOT/outputs/oulad/baselines/CA-TFHN"; DATA="$CODE/datastore/oulad"
     EPOCHS=103                                       # round(15 · 529 / 77): the updates of 15 epochs on XuetangX
@@ -27,6 +44,7 @@ else
     X_DIR="$ROOT/data/processed/simple"; X_NAME=x59; OUT="$ROOT/outputs/baselines/CA-TFHN"; DATA="$CODE/datastore"
     EPOCHS=15                                        # the authors' 15 epochs
 fi
+if [ "$VARIANT" = "orig" ]; then OUT="$ROOT/outputs/baselines/CA-TFHN_orig"; fi
 SEEDS="${SEEDS:-1 11 111 1111 11111}"
 PY="${PY:-python}"
 case "$PY" in */*) PY="$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY")";; esac   # path -> absolute (we cd below)
@@ -40,7 +58,7 @@ STAGE="${1:-full}"
 if [ "$STAGE" = "setup" ] || [ ! -d "$CODE" ]; then
     [ -d "$CODE" ] || git clone https://github.com/codeds27/CA-TFHN "$CODE"
     git -C "$CODE" reset --hard f8ef659
-    git -C "$CODE" apply "$HERE/catfhn_changes.patch"
+    git -C "$CODE" apply "$PATCH"
     [ "$STAGE" = "setup" ] && exit 0
 fi
 cd "$CODE"
@@ -48,6 +66,11 @@ cd "$CODE"
 
 case "$STAGE" in
 features)
+    if [ "$VARIANT" = "orig" ]; then             # seed-free: 35 x 22 counts of every enrollment from the raw logs
+        prepare_orig_raw
+        mkdir -p "$DATA"
+        "$PY" src/dataprocess/0_process_user_activity_logs.py 2>&1 | tee "$DATA/features_logs.log"
+    fi
     for seed in $SEEDS; do                                                                     # $DATA/s<seed>/
         mkdir -p "$DATA/s$seed"
         {

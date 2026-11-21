@@ -1,0 +1,269 @@
+diff --git a/MST-GCN/src_xuet/main.py b/MST-GCN/src_xuet/main.py
+index ac9aad7..8c203e3 100644
+--- a/MST-GCN/src_xuet/main.py
++++ b/MST-GCN/src_xuet/main.py
+@@ -60,9 +60,12 @@ def main(args):
+         logger.info(f"Loading XuetangX dataset (Subset Ratio: {args.subset_ratio})...")
+         
+         # 定义数据路径
+-        raw_data_path = 'data/xuetangx' 
+-        cache_path = 'data/xuetangx/cache'
+-        
++        # changed: folders from the command line (raw_dir: prediction_log/ of XuetangX with the train /
++        # test logs and truths, as the original; one cache for every seed) and the split of --seed
++        # (x59_s<seed>.npz: only its train / validation / test, the features are the original ones)
++        raw_data_path = args.raw_dir
++        cache_path = args.cache_dir
++
+         # 确保缓存目录存在
+         if not os.path.exists(cache_path):
+             os.makedirs(cache_path)
+@@ -73,7 +76,8 @@ def main(args):
+             raw_dir=raw_data_path,
+             save_dir=cache_path,
+             subset_ratio=args.subset_ratio,
+-            force_reload=False  # 如果修改了构图逻辑，请改为 True 或手动删除 cache 文件夹
++            force_reload=False,  # 如果修改了构图逻辑，请改为 True 或手动删除 cache 文件夹
++            split_path=os.path.join(args.x_dir, f"{args.x_name}_s{args.seed}.npz")
+         )
+         
+     else:
+@@ -113,8 +117,14 @@ if __name__ == "__main__":
+     # ==========================================
+     # 2. [关键修改] 随机种子 (用于 T-test)
+     # ==========================================
+-    parser.add_argument("--seed", type=int, default=0, 
++    parser.add_argument("--seed", type=int, default=0,
+                         help="Random seed for reproducibility. Run 0-4 for Statistical Test.")
++    # changed: data folders, split of the seed (--seed is also the split seed) and output
++    parser.add_argument("--raw_dir", type=str, default='data/xuetangx', help="folder of train_log.csv, test_log.csv, *_truth.csv")
++    parser.add_argument("--cache_dir", type=str, default='data/xuetangx/cache')
++    parser.add_argument("--x_dir", type=str, default='data/processed/simple', help="folder of x59_s<seed>.npz")
++    parser.add_argument("--x_name", type=str, default='x59', help="x59 (XuetangX) or x55 (OULAD)")
++    parser.add_argument("--out_dir", type=str, default='outputs')
+ 
+     # ==========================================
+     # 3. 模型选择与架构参数
+diff --git a/MST-GCN/src_xuet/trainer.py b/MST-GCN/src_xuet/trainer.py
+index 9e10af9..4473a47 100644
+--- a/MST-GCN/src_xuet/trainer.py
++++ b/MST-GCN/src_xuet/trainer.py
+@@ -7,15 +7,23 @@ import dgl
+ from torch.optim import Adam
+ from model import *
+ from utils import collate_data
+-from sklearn.metrics import roc_auc_score, f1_score, accuracy_score, precision_score, recall_score, classification_report
++from sklearn.metrics import roc_auc_score, f1_score, accuracy_score, precision_score, recall_score, classification_report, precision_recall_fscore_support
+ from tqdm import tqdm
+ from torch.utils.data import DataLoader, SubsetRandomSampler
+ import random
++import csv
++import time
+ import matplotlib.pyplot as plt
+ import seaborn as sns
+ from sklearn.manifold import TSNE
+ from scipy.stats import pearsonr
+ 
++THRESHOLD = 0.5                              # ŷ = 1[p ≥ 0.5], as round() in the original eval()
++METRICS = ("auc", "precision", "recall", "f1")
++RESULT_COLUMNS = ("time", "model", "seed", "best_epoch", "epochs_run",
++                  "val_auc", "val_precision", "val_recall", "val_f1",
++                  "test_auc", "test_precision", "test_recall", "test_f1", "minutes")
++
+ 
+ def eval(model, test_dataloader, device):
+     model.eval()
+@@ -184,7 +192,24 @@ def visualize_tsne(model, test_dataloader, device, logger, save_path):
+     plt.close()
+ 
+ 
++# Dropout probability and label of every enrollment of one DataLoader (in loader order).
++def predict(model, dataloader, device):
++    model.eval()
++    probs, labels = [], []
++    with torch.no_grad():
++        for batch in dataloader:
++            g1, g2, g3, label = [b.to(device) for b in batch]
++            if isinstance(model, nn.DataParallel):
++                preds = model.module(g1, g2, g3, False)
++            else:
++                preds = model(g1, g2, g3, False)
++            probs.extend(preds.cpu().tolist())
++            labels.extend((label[:, 3] if label.dim() > 1 else label).cpu().tolist())
++    return np.array(probs), np.array(labels)
++
++
+ def train(args, dataloader, logger):
++    started_at = time.time()
+     dgl.random.seed(args.seed)
+     torch.manual_seed(args.seed)
+     np.random.seed(args.seed)
+@@ -206,13 +231,14 @@ def train(args, dataloader, logger):
+     optimizer = Adam(model.parameters(), lr=args.lr, weight_decay=1e-5)
+     loss_fn = nn.BCELoss().to(device)
+     
+-    indices = list(range(len(dataloader)))
+-    split = int(len(dataloader) * 0.8)
+-    train_dl = DataLoader(dataloader, collate_fn=collate_data, sampler=SubsetRandomSampler(indices[:split]), batch_size=args.batch_size)
+-    test_dl = DataLoader(dataloader, collate_fn=collate_data, sampler=SubsetRandomSampler(indices[split:]), batch_size=args.batch_size)
+-    
+-    losses, gate_stability = [], []
++    # changed: train / validation / test of the seed (the original took the first 80% of the merged
++    # train + test rows as train and the rest as test); validation and test in a fixed order
++    indices = list(dataloader.split_index['train'])
++    train_dl = DataLoader(dataloader, collate_fn=collate_data, sampler=SubsetRandomSampler(indices), batch_size=args.batch_size)
++    eval_dl = {name: DataLoader(dataloader, collate_fn=collate_data, sampler=list(dataloader.split_index[name]), batch_size=args.batch_size)
++               for name in ('validation', 'test')}
+ 
++    losses, gate_stability = [], []
+     for e in range(1, args.num_epochs + 1):
+         model.train()
+         epoch_l, epoch_g = 0., []
+@@ -224,22 +250,41 @@ def train(args, dataloader, logger):
+             epoch_l += loss.item() * preds.shape[0]
+             if gates is not None: epoch_g.append(gates.mean().item())
+ 
+-        avg_l, avg_g = epoch_l / len(indices[:split]), np.mean(epoch_g)
++        avg_l, avg_g = epoch_l / len(indices), np.mean(epoch_g)
+         losses.append(avg_l); gate_stability.append(avg_g)
+-        logger.info(f"Epoch {e}: Loss {avg_l:.4f}, Gate {avg_g:.4f}")
+-
+-    # 稳定性监控图
+-    plt.figure(figsize=(10, 6), dpi=300)
+-    ax1 = plt.gca(); ax2 = ax1.twinx()
+-    ax1.plot(range(1, args.num_epochs+1), losses, 'b-', label='Loss')
+-    ax2.plot(range(1, args.num_epochs+1), gate_stability, 'r--', label='Gate $g_t$')
+-    plt.savefig(f"{args.log_dir}/stability_plot.png")
+-    plt.close()
+ 
+-    # 执行评估与所有可视化
+-    auc, f1, report = eval(model, test_dl, device)
+-    logger.info(f"Final AUC: {auc:.4f}, F1: {f1:.4f}\n{report}")
+-    
+-    visualize_tsne(model, test_dl, device, logger, f"{args.log_dir}/tsne_plot.png")
+-    visualize_gate_distribution(model, test_dl, device, logger, f"{args.log_dir}/gate_plot.png")
+-    visualize_activity_gate_correlation(model, test_dl, device, logger, f"{args.log_dir}/correlation_plot.png")
+\ No newline at end of file
++        # changed: validation AUC after every epoch, printed only (as the original, a fixed
++        # args.num_epochs = 8 epochs and the last epoch is scored)
++        prob, label = predict(model, eval_dl['validation'], device)
++        val_auc = roc_auc_score(label, prob)
++        logger.info(f"Epoch {e}: Loss {avg_l:.4f}, Gate {avg_g:.4f}, valid-auc {val_auc:.4f}")
++
++    # changed: score validation and test once with the weights of the last epoch; write predictions and AUC,
++    # precision, recall, F1 like baseline/ML (the stability, t-SNE, gate and correlation plots of the
++    # original are not drawn)
++    os.makedirs(args.out_dir, exist_ok=True)
++    row = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "model": "MST-GCN-orig", "seed": args.seed,
++           "best_epoch": e, "epochs_run": e}
++    for name, prefix in (('validation', 'val'), ('test', 'test')):
++        prob, label = predict(model, eval_dl[name], device)
++        enroll_ids = [dataloader.id_to_enroll[int(i)] for i in dataloader.split_index[name]]
++        # P = TP/(TP + FP), R = TP/(TP + FN), F1 = 2·P·R/(P + R) of the dropout class, ŷ = 1[p ≥ 0.5]
++        precision, recall, f1, _ = precision_recall_fscore_support(label, prob >= THRESHOLD, labels=[1], zero_division=0)
++        row[prefix + "_auc"] = float(roc_auc_score(label, prob))                 # AUC = P(p_dropout > p_non-dropout)
++        row[prefix + "_precision"] = float(precision[0])
++        row[prefix + "_recall"] = float(recall[0])
++        row[prefix + "_f1"] = float(f1[0])
++        with open(os.path.join(args.out_dir, f"seed{args.seed}_{name}.csv"), 'w', newline='', encoding='utf-8') as output:
++            writer = csv.writer(output)
++            writer.writerow(('split', 'enroll_id', 'label', 'prob'))
++            for enroll_id, y, p in zip(enroll_ids, label, prob):
++                writer.writerow((name, int(enroll_id), int(y), f"{p:.8f}"))
++        logger.info(f"{name}: " + ", ".join(f"{metric}={row[prefix + '_' + metric]:.4f}" for metric in METRICS))
++    row["minutes"] = (time.time() - started_at) / 60
++    results_path = os.path.join(args.out_dir, 'results.csv')
++    is_new = not os.path.exists(results_path)
++    with open(results_path, 'a', newline='', encoding='utf-8') as output:
++        writer = csv.DictWriter(output, fieldnames=RESULT_COLUMNS)
++        if is_new:
++            writer.writeheader()
++        writer.writerow({k: (f"{v:.6f}" if isinstance(v, float) else v) for k, v in row.items()})
+\ No newline at end of file
+diff --git a/MST-GCN/src_xuet/xuetangx_graph_builder.py b/MST-GCN/src_xuet/xuetangx_graph_builder.py
+index 19ffcb2..076b44a 100644
+--- a/MST-GCN/src_xuet/xuetangx_graph_builder.py
++++ b/MST-GCN/src_xuet/xuetangx_graph_builder.py
+@@ -71,15 +71,22 @@ class XuetangXGraph(DGLDataset):
+     """
+     XuetangX 数据集的高性能构建类，已修复为构建 DGL 异构图并使用 Log 聚合特征。
+     """
+-    def __init__(self, raw_dir=None, save_dir=None, subset_ratio=1.0, force_reload=False):
++    def __init__(self, raw_dir=None, save_dir=None, subset_ratio=1.0, force_reload=False, split_path=None):
+         self.subset_ratio = subset_ratio
+         self.window_size = 35  # Dh = 35 days
+-        
++        # changed, the "orig" run: the graph, the features and the day of every log are the original
++        # ones (raw logs of XuetangX); apply_split() only reads the train / validation / test of the
++        # seed from x59_s<seed>.npz (the same enrollments and labels as M) instead of the first 80% /
++        # last 20% of the original trainer
++        self.split_path = split_path
++
+         # 更改 name 以反映异构图和特征推断
+         super(XuetangXGraph, self).__init__(name='xuetangx_hetero_inferred', 
+                                              raw_dir=raw_dir,
+                                              save_dir=save_dir if save_dir else '.',
+                                              force_reload=force_reload)
++        if split_path is not None:
++            self.apply_split(split_path)
+ 
+     # ***************************************************************
+     # 核心修复：process - 异构图构建和特征工程
+@@ -148,7 +155,10 @@ class XuetangXGraph(DGLDataset):
+             ('course', 'c_contains_o', 'object'): (torch.tensor(dst_c_dgl), torch.tensor(src_o_dgl))
+         }
+ 
+-        self.graph = dgl.heterograph(data_dict)
++        # changed: the number of nodes of every type is given, so an enrollment without any object edge
++        # (e.g. no event in days 0-34) is still a node (DGL otherwise stops at the largest id with an edge)
++        num_nodes_dict = {'enrollment': len(enroll_ids), 'object': len(object_ids), 'course': len(course_ids)}
++        self.graph = dgl.heterograph(data_dict, num_nodes_dict=num_nodes_dict)
+         print(f"Heterogeneous Graph built: {self.graph}")
+         
+         # =================================================
+@@ -241,10 +251,12 @@ class XuetangXGraph(DGLDataset):
+         path = self.raw_dir
+         
+         # 1. 加载 Logs (train + test)
+-        logs = pd.read_csv(os.path.join(path, 'train_log.csv'))
++        # changed (memory only): session_id, the one column never used, is not read
++        columns = ['enroll_id', 'username', 'course_id', 'action', 'object', 'time']
++        logs = pd.read_csv(os.path.join(path, 'train_log.csv'), usecols=columns)
+         if os.path.exists(os.path.join(path, 'test_log.csv')):
+             print("Merging test logs...")
+-            test_logs = pd.read_csv(os.path.join(path, 'test_log.csv'))
++            test_logs = pd.read_csv(os.path.join(path, 'test_log.csv'), usecols=columns)
+             logs = pd.concat([logs, test_logs], ignore_index=True)
+         
+         # 2. 加载 Truth
+@@ -287,6 +299,30 @@ class XuetangXGraph(DGLDataset):
+     # 其他函数
+     # ***************************************************************
+ 
++    def apply_split(self, split_path):
++        """changed: train / validation / test DGL ids of the seed (the features stay the original ones)."""
++        data = np.load(split_path)
++        row_of_enroll = {}
++        for row in range(len(data['enroll_id'])):
++            row_of_enroll[int(data['enroll_id'][row])] = row
++        missing = [e for e in row_of_enroll if e not in self.enroll_map]
++        if missing and self.subset_ratio >= 1.0:                       # a smoke subset has only some of them
++            raise SystemExit(f"{len(missing)} enrollments of the split are not in the graph (e.g. {missing[:5]})")
++        split = []
++        for eid_int in range(len(self.id_to_enroll)):                  # split of every DGL enrollment
++            row = row_of_enroll.get(int(self.id_to_enroll[eid_int]))
++            if row is None:
++                split.append('none')
++                continue
++            split.append(str(data['split'][row]))
++            if int(self.labels[eid_int]) != int(data['label'][row]):
++                raise SystemExit("labels of the graph and of the split differ")
++        split = np.array(split)
++        self.split_index = {}
++        for name in ('train', 'validation', 'test'):
++            self.split_index[name] = np.flatnonzero(split == name)
++        print("Split " + ", ".join(f"{k}={len(v):,}" for k, v in self.split_index.items()))
++
+     def has_cache(self):
+         return os.path.exists(os.path.join(self.save_dir, 'dgl_graph.bin'))
+ 
