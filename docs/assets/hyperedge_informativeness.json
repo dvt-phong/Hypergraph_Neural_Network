@@ -1,0 +1,110 @@
+{
+  "XuetangX": {
+    "learners": 77083,
+    "enrollments": 225642,
+    "learner_share_pct": [
+      16.100826381951922,
+      46.29165963960925,
+      17.216506882191922,
+      8.143170348844752,
+      12.24783674740215
+    ],
+    "learners_ge2_pct": 83.89917361804807,
+    "enrollments_in_user_edge_pct": 94.49969420586592,
+    "families": {
+      "course": {
+        "hyperedges": 247,
+        "coverage_pct": 100.0,
+        "auc": 0.7212312405957054,
+        "auc_ci95": [
+          0.7176498798928088,
+          0.7246307005211456
+        ],
+        "n_auc": 135384,
+        "n_auc_pct_of_train": 100.0,
+        "n_auc_dropouts": 102679
+      },
+      "object": {
+        "hyperedges": 22421,
+        "coverage_pct": 88.36785704789001,
+        "auc": 0.7294522906934162,
+        "auc_ci95": [
+          0.726070705003573,
+          0.7328755780110475
+        ],
+        "n_auc": 119655,
+        "n_auc_pct_of_train": 88.38193582698104,
+        "n_auc_dropouts": 88653
+      },
+      "user": {
+        "hyperedges": 64672,
+        "coverage_pct": 94.49969420586592,
+        "auc": 0.6735244244401326,
+        "auc_ci95": [
+          0.6698416965202194,
+          0.6775831219442547
+        ],
+        "n_auc": 105683,
+        "n_auc_pct_of_train": 78.06166164391655,
+        "n_auc_dropouts": 80198,
+        "auc_within_course": 0.636714605008021
+      }
+    },
+    "train_nodes": 135384,
+    "train_dropout_pct": 75.84278792176327
+  },
+  "OULAD": {
+    "learners": 28785,
+    "enrollments": 32593,
+    "learner_share_pct": [
+      87.70887615077298,
+      11.439986103873546,
+      0.7677609866249783,
+      0.07990272711481675,
+      0.0034740316136876847
+    ],
+    "learners_ge2_pct": 12.291123849227029,
+    "enrollments_in_user_edge_pct": 22.538581904089835,
+    "families": {
+      "course": {
+        "hyperedges": 22,
+        "coverage_pct": 100.0,
+        "auc": 0.5852443418792991,
+        "auc_ci95": [
+          0.5764072548200776,
+          0.5936930301132074
+        ],
+        "n_auc": 19555,
+        "n_auc_pct_of_train": 100.0,
+        "n_auc_dropouts": 6093
+      },
+      "object": {
+        "hyperedges": 3465,
+        "coverage_pct": 86.10131009726015,
+        "auc": 0.6060897241842752,
+        "auc_ci95": [
+          0.5959976973124906,
+          0.6156614582123163
+        ],
+        "n_auc": 16811,
+        "n_auc_pct_of_train": 85.9677831756584,
+        "n_auc_dropouts": 3866
+      },
+      "user": {
+        "hyperedges": 3538,
+        "coverage_pct": 22.538581904089835,
+        "auc": 0.5935348229385538,
+        "auc_ci95": [
+          0.5737364275894383,
+          0.6115159698582091
+        ],
+        "n_auc": 2801,
+        "n_auc_pct_of_train": 14.323702377908463,
+        "n_auc_dropouts": 1300,
+        "auc_within_course": 0.6499849244853767
+      }
+    },
+    "train_nodes": 19555,
+    "train_dropout_pct": 31.158271541805167
+  }
+}
