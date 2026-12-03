@@ -39,6 +39,10 @@ fi
 SEEDS="${SEEDS:-1 11 111 1111 11111}"
 PY="${PY:-python}"
 case "$PY" in */*) PY="$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY")";; esac   # path -> absolute (we cd below)
+# CUDA 10.0 / cuDNN 7.6 installed by conda inside the env (scripts/baselines.sh): TensorFlow 1.15 finds
+# them only on LD_LIBRARY_PATH, which is not set when the env's python is called by its path.
+case "$PY" in */bin/*) ENV_LIB="$(dirname "$(dirname "$PY")")/lib";; *) ENV_LIB="${CONDA_PREFIX:-/nonexistent}/lib";; esac
+[ -e "$ENV_LIB/libcudart.so.10.0" ] && export LD_LIBRARY_PATH="$ENV_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 STAGE="${1:-full}"
 

@@ -1,5 +1,25 @@
 # Lệnh chạy lại baseline trên server (checkpoint tốt nhất theo val)
 
+## Cách nhanh: CFIN, CA-TFHN, MST-GCN bằng `scripts/baselines.sh`
+
+```bash
+cd <thư mục project> && git pull
+bash scripts/baselines.sh            # 1 lệnh: tạo/sửa 3 env conda, clone + patch, dựng feature còn thiếu,
+                                     #   kiểm tra GPU + thư viện + dữ liệu, smoke test; in "Ready" nếu ổn
+bash scripts/baselines.sh run        # kiểm tra nhanh rồi chạy nền 9 run (3 model × X59, OULAD, orig; 5 seed)
+bash scripts/baselines.sh watch 60   # tiến độ, làm mới mỗi 60 s: seed, epoch, val AUC từng epoch (* = epoch
+                                     #   được chọn), best epoch / val AUC / test AUC từng seed, trung bình test AUC
+bash scripts/baselines.sh progress   # in một lần (thêm --run cfin --epochs: mọi epoch của seed đang chạy)
+bash scripts/baselines.sh check      # chỉ kiểm tra, không cài gì
+bash scripts/baselines.sh stop       # dừng cả lượt chạy
+```
+
+Tùy chọn: `GPU=1` (GPU của setup/smoke), `GPUS="0 1"` (chia 9 run cho nhiều GPU), `REINSTALL="cfin"` (cài lại env),
+`SMOKE=0`, `FEATURES=0`, `VARIANTS="x59"` (bỏ orig khi setup), `CFIN_TF=tf|nvidia`. Log setup: `outputs/logs/setup_<stamp>/`.
+Phần dưới là các lệnh tay tương đương, từng baseline một.
+
+---
+
 Mỗi baseline có ba phần: **Chạy** · **Xong chưa** · **Xem log**.
 Các run chạy nền bằng `nohup`, nên thoát SSH và tắt máy cá nhân vẫn chạy tiếp.
 
@@ -20,7 +40,7 @@ Lần sau đăng nhập lại (terminal mới), lấy lại `L` trước khi ki�
 
 ```bash
 cd <thư mục project>
-L=$(ls -d outputs/logs/rerun_* | tail -1); echo $L
+L=$(ls -dt outputs/logs/rerun_* | head -1); echo $L
 ```
 
 Hàm in tiến độ dùng chung, dán một lần vào mỗi terminal mới. Hàm đếm số seed đã xong (cần 5/5) và in epoch được chọn cùng test AUC của từng seed:
