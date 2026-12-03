@@ -2,6 +2,7 @@
 #
 #   python baseline/ML/XGBoost.py
 #   python baseline/ML/XGBoost.py --x-dir data/processed/oulad --x-name x55 --output-dir outputs/oulad/baselines/XGBoost
+#   python baseline/ML/XGBoost.py --with-course --output-dir outputs/baselines/XGBoost_course   (B2: X + one-hot course id)
 #
 # Input: X59 of the main model M (data/processed/simple/x59_s{seed}.npz, written by
 # src/3_features.py): same features and same train / validation / test as M for every seed.
@@ -43,14 +44,19 @@ def log(scope, message):
     print(f"[{time.strftime('%H:%M:%S')}][{scope}] {message}", flush=True)
 
 
-# X, label and enroll_id of train / validation / test of one seed
-def load_splits(x_dir, x_name, seed):
+# X, label and enroll_id of train / validation / test of one seed.
+# with_course: X is followed by a one-hot of the course id (B2), the course context the hypergraph gives M.
+def load_splits(x_dir, x_name, seed, with_course=False):
     data = np.load(Path(x_dir) / f"{x_name}_s{seed}.npz")
+    x_all = data["X"].astype(np.float32)
+    if with_course:
+        courses, course_index = np.unique(data["course_id"], return_inverse=True)
+        x_all = np.hstack([x_all, np.eye(len(courses), dtype=np.float32)[course_index]])
     splits = {}
     for name in SPLITS:
         rows = data["split"] == name
         splits[name] = {
-            "x": data["X"][rows].astype(np.float32),
+            "x": x_all[rows],
             "y": data["label"][rows],
             "enroll_id": data["enroll_id"][rows],
         }
@@ -131,7 +137,7 @@ def append_result(path, row):
 
 
 # Choose max_depth on validation AUC, score validation and test once, save predictions and one result row.
-def run_one_seed(seed, splits, output_dir):
+def run_one_seed(seed, splits, output_dir, model_name="XGBoost"):
     started_at = time.perf_counter()
     train = splits["train"]
     validation = splits["validation"]
@@ -147,7 +153,7 @@ def run_one_seed(seed, splits, output_dir):
 
     row = {}
     row["time"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    row["model"] = "XGBoost"
+    row["model"] = model_name
     row["seed"] = seed
     row["max_depth"] = best["max_depth"]
     row["best_round"] = best["round"]
@@ -172,13 +178,14 @@ if __name__ == "__main__":
     parser.add_argument("--x-dir", default=X_DIR, help="folder with x59_s{seed}.npz")
     parser.add_argument("--x-name", default="x59", help="x59 (XuetangX) or x55 (OULAD)")
     parser.add_argument("--output-dir", default=OUTPUT_DIR, help="folder for results.csv and predictions")
+    parser.add_argument("--with-course", action="store_true", help="append a one-hot of the course id to X (B2)")
     arguments = parser.parse_args()
 
     for seed in arguments.seeds:
-        splits = load_splits(arguments.x_dir, arguments.x_name, seed)
+        splits = load_splits(arguments.x_dir, arguments.x_name, seed, arguments.with_course)
         counts = []
         for name in SPLITS:
             counts.append(f"{name}={len(splits[name]['y']):,}")
-        log("setup", f"seed {seed}: {arguments.x_name}, " + ", ".join(counts))
-        run_one_seed(seed, splits, Path(arguments.output_dir))
+        log("setup", f"seed {seed}: {arguments.x_name}, {splits['train']['x'].shape[1]} columns, " + ", ".join(counts))
+        run_one_seed(seed, splits, Path(arguments.output_dir), "XGBoost+course" if arguments.with_course else "XGBoost")
     log("done", f"results and predictions in {arguments.output_dir}")
