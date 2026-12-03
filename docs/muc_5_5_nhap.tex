@@ -1,0 +1,23 @@
+% Bản nháp Mục 5.5 và Hình 2. Số liệu: docs/assets/hyperedge_informativeness.json
+% (scripts/plot_hyperedge_informativeness.py, lần chia seed 1). Bảng 4, Bảng 5: số trong bài.
+% Các nhãn \label/\cref dưới đây cần đổi theo tên nhãn thật trong bài.
+
+\subsection{Phân tích cấu trúc các nhóm siêu cạnh}
+\label{sec:hyperedge_analysis}
+
+Để hiểu vì sao vai trò của các nhóm siêu cạnh khác nhau giữa hai bộ dữ liệu, chúng tôi đo trực tiếp cấu trúc và tín hiệu nhãn của từng nhóm (\cref{fig:hyperedge_info}). Phép đo này chỉ dùng để phân tích dữ liệu: nhãn được lấy từ tập huấn luyện, chính enrollment đang xét bị loại khỏi phép trung bình, và đại lượng này không được đưa vào mô hình. Với mỗi enrollment, chúng tôi lấy trung bình nhãn bỏ học của các enrollment huấn luyện khác cùng siêu cạnh với nó làm điểm dự đoán, rồi tính AUC so với nhãn thật; AUC bằng 0.5 nghĩa là nhóm đó không mang thông tin về nhãn.
+
+\textbf{Quan hệ cùng người học.} Hai bộ dữ liệu khác nhau chủ yếu ở độ phủ của quan hệ cùng người học, không phải ở lượng thông tin của mỗi siêu cạnh User. Trên XuetangX, 83.9\% người học có từ hai enrollment trở lên, nên siêu cạnh User phủ 94.5\% enrollment. Trên OULAD, 87.7\% người học chỉ có một enrollment, và siêu cạnh User chỉ phủ 22.5\% enrollment (\cref{fig:hyperedge_info}a). Để tách tín hiệu riêng của người học khỏi tín hiệu của khóa học, chúng tôi tính AUC của điểm User chỉ giữa các enrollment thuộc cùng một khóa. AUC này đạt 0.64 trên XuetangX và 0.65 trên OULAD: trong cùng một lớp, kết quả của người học ở các khóa khác vẫn giúp phân biệt người bỏ học. Như vậy, mỗi siêu cạnh User mang lượng thông tin tương đương ở hai bộ dữ liệu; điều khác nhau là số lượng siêu cạnh. Kết quả này khớp với \cref{tab:weights}: tỉ trọng $w_U/\sum w$ là 0.485 trên XuetangX và chỉ 0.049 trên OULAD, đồng thời bỏ nhóm User làm AUC giảm 0.0051 trên XuetangX nhưng gần như không đổi trên OULAD (+0.0002).
+
+\textbf{Tín hiệu nhãn trên OULAD yếu hơn ở mọi nhóm.} AUC của ba nhóm trên OULAD chỉ nằm trong khoảng 0.59--0.61, so với 0.67--0.73 trên XuetangX (\cref{fig:hyperedge_info}b). Điều này nhất quán với nhận xét ở \cref{sec:main_results}: nhãn của OULAD được xác định từ kết quả cuối khóa, sau tám đến chín tháng, trong khi mô hình chỉ quan sát 35 ngày đầu, nên quan hệ giữa hành vi ban đầu và nhãn yếu hơn.
+
+\textbf{Vì sao mô hình vẫn dựa vào nhóm Course trên OULAD.} Tín hiệu nhãn của nhóm Course trên OULAD (AUC 0.59) không cao hơn các nhóm khác, nhưng mô hình vẫn gán cho nhóm này tỉ trọng lớn nhất (0.577) và bỏ nhóm này làm AUC giảm 0.0052 (\cref{tab:weights}). Cấu trúc quan hệ nói chung cũng đóng góp nhiều trên OULAD: bỏ nhánh HGNN làm AUC giảm 0.0259, gần gấp đôi mức giảm 0.0138 trên XuetangX (\cref{tab:ablation}). Chúng tôi đưa ra một cách giải thích, ở mức giả thuyết. Course là nhóm duy nhất phủ mọi enrollment trên OULAD. Hơn nữa, HGNN không truyền nhãn mà truyền đặc trưng hành vi: qua siêu cạnh Course, biểu diễn của một enrollment chứa mức hoạt động chung của lớp, nên mô hình có thể so hành vi của một người với mặt bằng của lớp đó. Điều này có ích khi 22 lần mở lớp của OULAD khác nhau về lịch học và khối lượng tài liệu.
+
+Cần lưu ý rằng \cref{fig:hyperedge_info}b chỉ đo tín hiệu nhãn, tức mức độ các enrollment cùng siêu cạnh có cùng kết cục. Phép đo này cho biết một quan hệ có mang thông tin về bỏ học hay không, nhưng không cho biết mô hình khai thác quan hệ đó như thế nào, vì HGNN tổng hợp đặc trưng chứ không tổng hợp nhãn. Một nhóm có tín hiệu nhãn yếu vẫn có thể có ích cho mô hình, như trường hợp nhóm Course trên OULAD.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{hyperedge_informativeness.pdf}
+  \caption{Cấu trúc và độ thông tin của các nhóm siêu cạnh trên XuetangX (77\,083 người học, 225\,642 enrollment) và OULAD (28\,785 người học, 32\,593 enrollment). (a) Phân bố số enrollment của mỗi người học, tức kích thước siêu cạnh User. (b) AUC khi dùng trung bình nhãn bỏ học của các enrollment khác cùng siêu cạnh làm điểm dự đoán, chỉ tính trên tập huấn luyện của lần chia thứ nhất; thanh ngang là khoảng tin cậy 95\% (bootstrap, 1\,000 lần); số bên cạnh là tỉ lệ enrollment (trên toàn bộ dữ liệu) thuộc ít nhất một siêu cạnh của nhóm. Trên OULAD, AUC của nhóm User chỉ tính được cho 2\,801 enrollment (14.3\% tập huấn luyện), khoảng tin cậy [0.574, 0.612].}
+  \label{fig:hyperedge_info}
+\end{figure*}

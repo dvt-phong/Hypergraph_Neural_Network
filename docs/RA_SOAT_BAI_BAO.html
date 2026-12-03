@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rà soát bản thảo HG-SDP</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --fg: #1d1d1b; --muted: #5d5b55; --line: #e3e0d8; --card: #ffffff;
+    --c1: #b3261e; --c1bg: #fbeceb; --c2: #9a5b00; --c2bg: #fdf3e2; --c3: #2f5d8a; --c3bg: #eaf1f8;
+    --code: #f1efe9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1a1a19; --fg: #ecebe6; --muted: #a9a69e; --line: #3a3936; --card: #222221;
+      --c1: #f2a29c; --c1bg: #3a2120; --c2: #f0c27a; --c2bg: #362b19; --c3: #9cc0e6; --c3bg: #1d2a37;
+      --code: #2c2c2a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 1.7rem; margin: 0 0 4px; }
+  h2 { font-size: 1.25rem; margin: 44px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 1.02rem; margin: 0 0 6px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 20px 0 8px; }
+  .tile { border-radius: 10px; padding: 14px 16px; }
+  .tile b { display: block; font-size: 1.6rem; line-height: 1.1; }
+  .t1 { background: var(--c1bg); color: var(--c1); }
+  .t2 { background: var(--c2bg); color: var(--c2); }
+  .t3 { background: var(--c3bg); color: var(--c3); }
+  .item { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--line);
+          border-radius: 8px; padding: 16px 18px; margin: 12px 0; }
+  .l1 { border-left-color: var(--c1); } .l2 { border-left-color: var(--c2); } .l3 { border-left-color: var(--c3); }
+  .where { font-size: .85rem; color: var(--muted); margin-bottom: 8px; }
+  .item p { margin: 6px 0; }
+  .lbl { font-weight: 600; }
+  code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: .92rem; }
+  th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  ol.check { padding-left: 22px; } ol.check li { margin: 4px 0; }
+  .note { color: var(--muted); font-size: .9rem; }
+  @media (max-width: 640px) { .summary { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Rà soát bản thảo: Hypergraph Neural Networks in Student Dropout Prediction</h1>
+<p class="sub">Bản rà soát ngày 02/12/2026, dựa trên bản <code>main (1).tex</code>. Các số đo mới trong tài liệu này được tính trên dữ liệu đã xử lý trong repo (lần chia seed 1) và 5 lần chạy XGBoost + mã khóa học.</p>
+
+<div class="summary">
+  <div class="tile t1"><b>4</b>Điểm có thể làm thay đổi kết luận</div>
+  <div class="tile t2"><b>10</b>Lập luận hoặc phân tích cần sửa</div>
+  <div class="tile t3"><b>12</b>Lỗi trình bày, chính tả, ký hiệu</div>
+</div>
+
+<h2>1. Điểm có thể làm thay đổi kết luận</h2>
+
+<div class="item l1">
+  <h3>1.1. OULAD: hơn một nửa nhãn Withdrawn đã xảy ra trong cửa sổ quan sát</h3>
+  <div class="where">Định nghĩa 3 (Nhãn bỏ học) · Mục 5.1 · Bảng 3, Bảng 4 phần OULAD</div>
+  <p>Mình đếm trong <code>studentRegistration.csv</code> của OULAD:</p>
+  <table>
+    <tr><th>Nhóm</th><th class="num">Số enrollment</th></tr>
+    <tr><td>Tổng số Withdrawn</td><td class="num">10,156</td></tr>
+    <tr><td>Rút trước hoặc đúng ngày bắt đầu (<code>date_unregistration ≤ 0</code>)</td><td class="num">3,097</td></tr>
+    <tr><td>Rút trong ngày 1–34</td><td class="num">2,246</td></tr>
+    <tr><td><b>Nhãn đã quyết định trong 35 ngày quan sát</b></td><td class="num"><b>5,343 (52.6% Withdrawn, 16.4% toàn bộ)</b></td></tr>
+  </table>
+  <p>Với các enrollment này, mô hình không còn dự đoán tương lai: hành vi bằng 0 sau ngày rút cho thấy luôn kết cục. Phản biện quen với OULAD sẽ hỏi ngay điểm này, vì nhiều nghiên cứu loại các sinh viên đã rút trước thời điểm dự đoán.</p>
+  <p>Điểm này còn ảnh hưởng đến phân tích nhóm Course. 10.6% enrollment OULAD mất hết ngữ cảnh khi bỏ Course có tỉ lệ bỏ học 0.80, và rất có thể phần lớn trong số đó là những người đã rút sớm.</p>
+  <p><span class="lbl">Đề xuất:</span> chạy lại OULAD cho mọi mô hình sau khi loại các enrollment có <code>date_unregistration &lt; 35</code>. Ít nhất phải loại những người rút trước ngày 0. Nếu giữ thiết lập hiện tại, bài phải nói rõ thiết lập này và báo cáo thêm kết quả trên tập đã loại.</p>
+</div>
+
+<div class="item l1">
+  <h3>1.2. Nhóm User trên XuetangX: rủi ro rò rỉ thông tin theo thời gian và theo cách chia dữ liệu</h3>
+  <div class="where">Mục 5.2 (Thiết lập) · Mục 5.4 (w/o User) · Thảo luận · Kết luận</div>
+  <p>Có hai rủi ro, bài hiện chưa nói đến cả hai:</p>
+  <p>(a) <b>Thời gian.</b> Siêu cạnh User nối mọi enrollment của một người học mà không xét thời gian. Trung vị chênh lệch ngày bắt đầu giữa hai khóa của cùng người học là 69 ngày, và 59.9% enrollment có một enrollment cùng người học bắt đầu muộn hơn. Cửa sổ quan sát của khóa bắt đầu muộn có thể trùng với 10 ngày dùng để gán nhãn của khóa đang xét. Khi đó mô hình được thấy hành vi xảy ra sau thời điểm dự đoán.</p>
+  <p>(b) <b>Cách chia dữ liệu.</b> Dữ liệu được chia theo enrollment, nên 78.1% enrollment kiểm thử trên XuetangX có cùng người học với một enrollment huấn luyện (OULAD: 14.0%).</p>
+  <p>Nhóm User lại chính là kết quả chính trên XuetangX (−0.0051 khi bỏ, tỉ lệ trọng số 0.485).</p>
+  <p><span class="lbl">Đề xuất:</span> báo cáo kết quả kịch bản UC (siêu cạnh User chỉ nối tới các khóa bắt đầu không muộn hơn, đã có trong commit <code>527a998</code>) và kết quả chia theo người học. Thêm một đoạn giới hạn trong phần Thảo luận.</p>
+</div>
+
+<div class="item l1">
+  <h3>1.3. Không nên viết "AUC cao nhất" trên OULAD</h3>
+  <div class="where">Tóm tắt · Đóng góp 3 · Mục 5.3, đoạn 1 và đoạn OULAD · Kết luận</div>
+  <p>Chênh lệch với CA-TFHN là 0.0013, nhỏ hơn độ lệch chuẩn của CA-TFHN (0.0029). Mục 5.3 cũng đã tự viết "có thể xem hai mô hình cho AUC tương đương", nên bài đang mâu thuẫn với chính nó.</p>
+  <p>Kết quả mới B2 (XGBoost + one-hot mã khóa học, 5 seed) cho thấy rõ hơn:</p>
+  <table>
+    <tr><th></th><th class="num">XGBoost</th><th class="num">B2</th><th class="num">HG-SDP</th><th class="num">Mã khóa học giải thích</th></tr>
+    <tr><td>XuetangX</td><td class="num">0.8629</td><td class="num">0.8709 ± 0.0014</td><td class="num">0.8760</td><td class="num">≈ 61% mức tăng</td></tr>
+    <tr><td>OULAD</td><td class="num">0.7801</td><td class="num">0.8033 ± 0.0028</td><td class="num">0.8059</td><td class="num">≈ 90% mức tăng</td></tr>
+  </table>
+  <p><span class="lbl">Đề xuất:</span> trên OULAD, viết "tương đương với các mô hình tốt nhất". Phần tăng so với XGBoost là nhờ ngữ cảnh lớp học, và mô hình học được ngữ cảnh này từ cấu trúc mà không cần mã khóa học. Đưa B2 vào phần phân tích, không đưa vào Bảng 3, vì B2 dùng thông tin khóa học.</p>
+</div>
+
+<div class="item l1">
+  <h3>1.4. Mô tả MST-GCN trong Mục 5.3 có thể không đúng với mã đã chạy</h3>
+  <div class="where">Mục 5.3, đoạn XuetangX: "các enrollment của cùng người học được nối bằng student edge"</div>
+  <p>Theo ghi chú khi đọc mã ngày 13/11, mã <code>src_xuet</code> của MST-GCN (bản dùng cho XuetangX) <b>không có cạnh enrollment–enrollment</b>. Các enrollment cùng người học là các node rời trong đồ thị con. Như vậy baseline MST-GCN trên XuetangX mà bài đã chạy không dùng thông tin người học. Lập luận "MST-GCN có student edge nhưng vẫn thua" vì thế không đúng với lần chạy này.</p>
+  <p><span class="lbl">Đề xuất:</span> đọc lại mã để xác nhận. Nếu đúng, sửa đoạn này thành: MST-GCN trên XuetangX không có quan hệ cùng người học và chỉ nhận ngữ cảnh khóa học gián tiếp qua object. Mô tả trong Mục 2 là về bài báo gốc nên có thể giữ.</p>
+</div>
+
+<h2>2. Lập luận và phân tích cần sửa</h2>
+
+<div class="item l2">
+  <h3>2.1. Lập luận "pha loãng" về nhánh MLP đi ngược với số liệu</h3>
+  <div class="where">Mục 5.4, đoạn w/o MLP (câu cuối "Enrollment thuộc nhiều siêu cạnh thì đặc trưng càng bị pha loãng." đang bị bỏ lửng, cùng dòng comment ngay sau) · Thảo luận, đoạn 3</div>
+  <p>Phần đặc trưng riêng còn giữ được qua Self-loop, <code>w_S/d(v)</code>, có trung vị 0.21 trên XuetangX và chỉ 0.07 trên OULAD. Vậy OULAD bị pha loãng nhiều hơn, và theo lập luận này MLP phải giúp nhiều hơn trên OULAD. Thực tế ngược lại: bỏ MLP làm AUC tăng 0.0037 trên OULAD.</p>
+  <p>Mình thử một phiên bản tuyến tính của hai nhánh trên seed 1: Self-loop giúp tăng 0.006 / 0.005 khi không có <code>X</code> riêng, nhưng chỉ còn +0.0003 khi đã có <code>X</code>. Kết quả này giống nhau trên cả hai bộ dữ liệu. Nghĩa là Self-loop và MLP thay thế được cho nhau, và <code>X</code> vẫn mang thông tin trên OULAD (+0.018).</p>
+  <p><span class="lbl">Đề xuất:</span> bỏ câu "Lợi ích của nhánh MLP có thể phụ thuộc vào số siêu cạnh". Thay bằng giả thuyết về huấn luyện: trên OULAD (19.5k node huấn luyện, nhãn sau 9 tháng), nhánh MLP khớp nhanh với đặc trưng riêng, lấn át nhánh HGNN và gây quá khớp. Ba thay đổi làm mô hình bớt linh hoạt (w/o MLP, W = I, w/o Self-loop) đều làm AUC tăng nhẹ trên OULAD. Để kiểm chứng, so sánh đường train AUC và epoch tốt nhất của hai biến thể, hoặc chạy w/o MLP + w/o Self-loop.</p>
+</div>
+
+<div class="item l2">
+  <h3>2.2. Trọng số W của mỗi siêu cạnh không phải tỉ trọng của cả nhóm</h3>
+  <div class="where">Mục 5.4 đoạn W = I · Bảng 5 · Mục 5.5 · Đóng góp 2 · Thảo luận đoạn 4</div>
+  <p>Mỗi enrollment thuộc trung bình 12.3 siêu cạnh Object trên XuetangX và 22.5 trên OULAD, nhưng chỉ thuộc 1 siêu cạnh Course. Vì vậy tỉ trọng thực tế của nhóm, <code>w_g · n_g(v) / d(v)</code>, rất khác tỉ lệ trọng số:</p>
+  <table>
+    <tr><th>Nhóm</th><th class="num">XuetangX: tỉ lệ W</th><th class="num">XuetangX: tỉ trọng thực tế</th><th class="num">OULAD: tỉ lệ W</th><th class="num">OULAD: tỉ trọng thực tế</th></tr>
+    <tr><td>Course</td><td class="num">0.203</td><td class="num">0.16</td><td class="num">0.577</td><td class="num">0.26</td></tr>
+    <tr><td>Object</td><td class="num">0.072</td><td class="num">0.30</td><td class="num">0.134</td><td class="num">0.63</td></tr>
+    <tr><td>User</td><td class="num">0.485</td><td class="num">0.35</td><td class="num">0.049</td><td class="num">0.005</td></tr>
+    <tr><td>Self-loop</td><td class="num">0.240</td><td class="num">0.19</td><td class="num">0.240</td><td class="num">0.11</td></tr>
+  </table>
+  <p>Bảng này giải thích luôn chỗ "Object có trọng số thấp nhất nhưng bỏ đi giảm AUC nhiều thứ hai". Nó cũng cho thấy câu "W gợi ý nhóm nào có ích mà không cần huấn luyện lại nhiều lần" chỉ dựa trên hai bộ dữ liệu, và thứ hạng theo W chỉ đúng với nhóm đứng đầu.</p>
+  <p><span class="lbl">Đề xuất:</span> thêm cột tỉ trọng thực tế vào Bảng 5 và viết nhẹ lại kết luận về W. Nên thêm một câu: W chỉ xác định được theo tỉ lệ, vì nhân mọi w_g với cùng một hằng số thì <code>D_v</code> cũng nhân theo và phép tích chập không đổi. Đây là lý do báo cáo tỉ lệ thay vì giá trị tuyệt đối.</p>
+</div>
+
+<div class="item l2">
+  <h3>2.3. Nhiều chênh lệch được diễn giải dù nằm trong mức nhiễu</h3>
+  <div class="where">Mục 5.4 và 5.5</div>
+  <p>Với 5 seed, độ lệch chuẩn khoảng 0.0008–0.0016, nên các chênh lệch dưới khoảng 0.002 chưa nên diễn giải. Thuộc nhóm này: w/o Self-loop (−0.0001 / +0.0009), w/o Course trên XuetangX (−0.0005), w/o User và w/o Object trên OULAD (+0.0002 / −0.0008), W = I (−0.0015 / +0.0011). Chỉ có ba kết quả vượt mức nhiễu: User và Object trên XuetangX, Course trên OULAD.</p>
+  <p><span class="lbl">Đề xuất:</span> báo cáo chênh lệch theo từng seed (cùng seed thì cùng cách chia) kèm độ lệch chuẩn, hoặc kiểm định ghép cặp. Với các chênh lệch nhỏ, viết "không khác biệt rõ".</p>
+</div>
+
+<div class="item l2">
+  <h3>2.4. Giải thích vì sao Object thay được Course trên XuetangX nhưng không thay được trên OULAD</h3>
+  <div class="where">Mục 5.4: "Trên bộ dữ liệu này, nhóm Object không thay thế được nhóm Course như trên XuetangX."</div>
+  <p>Hiện bài chỉ nêu hiện tượng mà chưa giải thích. Có một số đo trực tiếp: khi bỏ Course, enrollment không có Object và không có User sẽ chỉ còn Self-loop. Nhóm này chiếm <b>10.6%</b> enrollment trên OULAD (tỉ lệ bỏ học 0.80, chiếm 27.2% số ca bỏ học) nhưng chỉ <b>0.5%</b> trên XuetangX.</p>
+  <p><span class="lbl">Lưu ý:</span> chạy lại sau khi xử lý điểm 1.1, vì nhóm này trùng nhiều với những người đã rút sớm.</p>
+</div>
+
+<div class="item l2">
+  <h3>2.5. Phản biện sẽ hỏi các baseline có bị làm yếu đi không</h3>
+  <div class="where">Mục 5.3, đoạn mở đầu và đoạn giải thích CFIN / CA-TFHN</div>
+  <p>Bài cho mọi mô hình chỉ nhận <code>X</code>. Trong khi đó CFIN và CA-TFHN được thiết kế để dùng thêm thông tin người học và khóa học. Repo đã có các lần chạy VARIANT=orig (đủ đầu vào gốc, trên XuetangX). Khi chạy, nhóm đã phát hiện lỗi ngầm trong mã của tác giả: <code>gender</code> và <code>course_category</code> luôn bằng 0.</p>
+  <p><span class="lbl">Đề xuất:</span> báo cáo thêm các dòng "orig" cho XuetangX và một câu về các lỗi đã sửa.</p>
+</div>
+
+<div class="item l2">
+  <h3>2.6. Thiết lập transductive cần nói rõ hơn</h3>
+  <div class="where">Mục 5.2, đoạn 2 · Kết luận</div>
+  <p>Phép tích chập dùng đặc trưng của enrollment kiểm thử, còn XGBoost, LR và SVM thì không. Bài đã nói hàm mất mát chỉ dùng nhãn huấn luyện. Nên thêm hai ý: đây là thiết lập chuẩn cho học bán giám sát trên đồ thị, và khi triển khai thì enrollment mới cần dựng lại siêu đồ thị hoặc một biến thể inductive. Có thể đưa vào phần giới hạn.</p>
+</div>
+
+<div class="item l2">
+  <h3>2.7. Chưa rõ tập kiểm định dùng để chọn gì</h3>
+  <div class="where">Mục 3 (câu về V_validation) · Mục 5.2 · Bảng 2</div>
+  <p>Bài viết tập kiểm định "dùng để chọn ra bộ tham số cho kết quả tốt nhất", nhưng Bảng 2 cố định toàn bộ siêu tham số của HG-SDP. Trong khi đó XGBoost lại chọn <code>max_depth</code> trên tập kiểm định.</p>
+  <p><span class="lbl">Đề xuất:</span> viết rõ với HG-SDP, tập kiểm định dùng để chọn checkpoint (epoch có AUC kiểm định cao nhất) và dừng sớm. Nói rõ siêu tham số được chọn thế nào (theo HGNN gốc hay đã thử trên tập kiểm định).</p>
+</div>
+
+<div class="item l2">
+  <h3>2.8. Mục 5.5 lặp lại Mục 5.4</h3>
+  <div class="where">Mục 5.5 và Hình chart-w</div>
+  <p>Hình chart-w trình bày lại đúng số của Bảng 5. Đoạn đầu và đoạn cuối Mục 5.5 nhắc lại các số W = I và ΔAUC đã có ở 5.4.</p>
+  <p><span class="lbl">Đề xuất:</span> dùng Mục 5.5 cho phân tích cấu trúc (độ phủ của User, AUC trong cùng khóa 0.64 / 0.65, enrollment bị cô lập, B2, tỉ trọng thực tế). Bỏ hình chart-w hoặc thay bằng hình hyperedge_informativeness.</p>
+</div>
+
+<div class="item l2">
+  <h3>2.9. Precision, Recall và F1 trên XuetangX chủ yếu phản ánh tỉ lệ lớp</h3>
+  <div class="where">Mục 5.2 (độ đo) · Bảng 3, Bảng 4</div>
+  <p>Trên XuetangX, 75.8% enrollment bỏ học. Với ngưỡng 0.5, mọi mô hình đều có Recall khoảng 0.95 và F1 khoảng 0.90–0.91, nên ba độ đo này khó phân biệt các mô hình. Bài đã chọn AUC làm độ đo chính, điều này hợp lý. Có thể thêm AUPRC hoặc một câu giải thích.</p>
+</div>
+
+<div class="item l2">
+  <h3>2.10. Câu "W được khởi tạo bằng ma trận đơn vị" trong HGNN</h3>
+  <div class="where">Mục 4.3</div>
+  <p>Trong HGNN gốc, W là ma trận đơn vị cố định, không được học, nên "khởi tạo" dễ gây hiểu là W được học. Nên viết: "HGNN dùng W = I cố định".</p>
+</div>
+
+<h2>3. Trình bày, chính tả, ký hiệu</h2>
+
+<div class="item l3">
+  <ol class="check">
+    <li><b>Tóm tắt:</b> "có để tải" → "có thể tải". Đặt link trong <code>\url{}</code>. Kiểm tra repo đã công khai và tạp chí có yêu cầu ẩn danh khi nộp không.</li>
+    <li><b>Mục 4.4:</b> "hiện tương" → "hiện tượng".</li>
+    <li><b>Thảo luận, đoạn 4:</b> "Trên cả hai bộ dữ liệu. nhóm có tỉ lệ…" → bỏ dấu chấm, sửa thành "Trên cả hai bộ dữ liệu, nhóm…".</li>
+    <li><b>Mục 5.4:</b> công thức tỉ lệ <code>($w_{g}/({w_{C} + … + w_{S}}$)</code> thiếu dấu đóng ngoặc.</li>
+    <li><b>Mục 5.4:</b> Self-loop ghi "0.2397" và "0.2404", còn Bảng 5 ghi 0.240 cho cả hai. Cần thống nhất số chữ số.</li>
+    <li><b>Mục 4.3:</b> <code>D_e^{-1}</code> và <code>D_v^{-1/2}</code> trong phần chữ chưa in đậm, khác với công thức (1).</li>
+    <li><b>Công thức phân loại (Mục 4.5):</b> thiếu hệ số chệch <code>b</code>, trong khi mã có <code>b</code>. Hàm mất mát viết dạng tổng, nên kiểm tra mã dùng tổng hay trung bình.</li>
+    <li><b>Tiêu đề mục:</b> tiêu đề mục lớn bằng tiếng Anh (Introduction, Experiments, Dataset…) nhưng mục con và Mục 6 bằng tiếng Việt. Cần thống nhất một ngôn ngữ.</li>
+    <li><b>Chính tả:</b> "khoá / khóa" và "bộ dữ liệu / tập dữ liệu / dataset" dùng lẫn lộn, ví dụ Đóng góp 3 viết "trên cả hai dataset".</li>
+    <li><b>Nhãn LaTeX:</b> <code>defhypergraph</code> thiếu dấu hai chấm, <code>def:hyperdege</code> viết sai chính tả. Không ảnh hưởng khi biên dịch nhưng nên sửa cho gọn.</li>
+    <li><b>Mục 5.4, đoạn w/o MLP:</b> xóa dòng comment <code>% Trên OULAD, 77.5% … [a] … [b]</code> còn sót.</li>
+    <li><b>Mục 5.3:</b> "cao hơn các baseline từ 0.0013" và "có thể xem tương đương" ở ngay câu sau mâu thuẫn nhau (xem 1.3).</li>
+  </ol>
+</div>
+
+<h2>4. Các số liệu mình đã kiểm tra lại</h2>
+<p class="note">Các phép trừ trong bài đều khớp với bảng: 0.0131 / 0.0390, 0.0013 / 0.0566, 0.0079, 0.0210, 0.0138 / 0.0259, 0.0104 / 0.0296, 0.0057–0.0069, 0.0053 / 0.0077, W = I −0.0015 / +0.0011. Độ lệch chuẩn AUC của HG-SDP thấp nhất trên cả hai bộ dữ liệu, đúng như bài viết.</p>
+
+<h2>5. Thứ tự nên làm</h2>
+<ol class="check">
+  <li>Xử lý nhãn OULAD (1.1), rồi chạy lại toàn bộ mô hình trên OULAD.</li>
+  <li>Báo cáo kết quả kịch bản UC và kết quả chia theo người học trên XuetangX (1.2).</li>
+  <li>Kiểm tra lại mã MST-GCN <code>src_xuet</code> và sửa Mục 5.3 (1.4).</li>
+  <li>Sửa lời khẳng định trên OULAD và thêm phân tích B2 (1.3).</li>
+  <li>Viết lại phần MLP, phần W và phần nhiễu (2.1–2.3), gộp Mục 5.5 (2.8).</li>
+  <li>Sửa các lỗi trình bày (Mục 3).</li>
+</ol>
+
+</main>
+</body>
+</html>
