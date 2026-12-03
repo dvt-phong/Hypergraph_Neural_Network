@@ -156,6 +156,13 @@ def train_one_seed(code, seed, settings, data, device, results_csv):
         if epoch % 50 == 0:
             train_auc = roc_auc_score(split_labels["train"], train_logits.detach().cpu().numpy())
             log("train", f"{code} seed {seed} epoch {epoch}: loss={loss.item():.4f}, train_auc={train_auc:.4f}")
+            if scenario["learn_w"] and family_logits is not None:
+                # raw w_f = softplus(θ_f) (1 at the start) and the share w_f / Σ w over the used families
+                raw = F.softplus(family_logits.detach()).cpu().numpy()
+                used = [config.EDGE_FAMILIES.index(name) for name in scenario["families"]]
+                total = raw[used].sum()
+                parts = [f"{config.EDGE_FAMILIES[i]}={raw[i]:.4f} ({raw[i] / total:.3f})" for i in used]
+                log("weights", f"{code} seed {seed} epoch {epoch}: " + ", ".join(parts))
 
         # Early stopping: validation AUC every eval_every epochs, keep the best weights in memory.
         if epoch % settings["eval_every"] == 0:
@@ -181,6 +188,12 @@ def train_one_seed(code, seed, settings, data, device, results_csv):
     for split in ("validation", "test"):
         probabilities = predict(model, x, graph, index[split])
         scores[split] = metrics(split_labels[split], probabilities)
+        if split == "test":
+            # Test probabilities per node, for AUC by subgroup (e.g. with / without a User hyperedge).
+            prediction_dir = results_csv.parent / "predictions"
+            prediction_dir.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(prediction_dir / f"{code}_seed{seed}.npz", node=data["test_index"],
+                                label=split_labels["test"], probability=probabilities)
         parts = []
         for name in scores[split]:
             parts.append(f"{name}={scores[split][name]:.4f}")

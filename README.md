@@ -132,9 +132,20 @@ the same `results.csv`:
 | U1 | User + self-loop only |
 | L1 | HGNN with 1 layer |
 | L3 | HGNN with 3 layers |
+| A4H | w/o self-loop and w/o MLP branch (4th cell of the 2×2 with M, A4, H) |
 | UC | M with a causal User hyperedge: node v only receives from enrollments of the same learner with start ≤ start(v) (XuetangX only) |
 
 ```bash
 SCENARIOS="P0 S1" bash scripts/run_ablation.sh
 SCENARIOS="C1 O1 U1 L1 L3" bash scripts/run_ablation.sh
+```
+
+Self-loop × MLP (2×2: M, A4, H, A4H). Every run also writes the test probabilities to
+`outputs/ABLATION/<dataset>/predictions/` and logs W every 50 epochs; then the paired tests,
+the interaction I = (M − A4) − (H − A4H) and the AUC with / without a User hyperedge:
+
+```bash
+SCENARIOS="M A4 H A4H" bash scripts/run_ablation.sh
+python scripts/selfloop_mlp_tests.py --results-dir outputs/ABLATION/xuetangx --data-dir data/processed/simple
+python scripts/selfloop_mlp_tests.py --results-dir outputs/ABLATION/oulad --data-dir data/processed/oulad
 ```

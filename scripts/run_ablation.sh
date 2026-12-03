@@ -12,6 +12,7 @@
 #   S1  M on a shuffled H               O1  Object-only (+ self-loop)
 #   L1  HGNN with 1 layer               U1  User-only (+ self-loop)
 #   L3  HGNN with 3 layers
+#   A4H w/o self-loop and w/o MLP (2×2 with M, A4, H; scripts/selfloop_mlp_tests.py)
 #
 #   bash scripts/run_ablation.sh
 #   bash scripts/run_ablation.sh --seeds 1 --epochs 10     (quick test; arguments go to 9_train.py)

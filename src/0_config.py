@@ -95,6 +95,8 @@ SCENARIOS = {
     "W1": scenario("M không học W (W = I cố định, như HGNN gốc)", learn_w=False),
     "L1": scenario("M với HGNN 1 layer", hgnn_layers=1),
     "H":  scenario("M bỏ nhánh MLP, chỉ còn hypergraph", use_mlp=False),
+    "A4H": scenario("M bỏ cả self-loop lẫn nhánh MLP (ô thứ 4 của thiết kế 2×2 với M, A4, H)",
+                    families=("course", "object", "user"), use_mlp=False),
     "P0": scenario("MLP-only: bỏ nhánh HGNN, chỉ còn nhánh MLP", families=(), hgnn_layers=0,
                    learn_w=False, use_hgnn=False),
     "S1": scenario("M với H xáo trộn: hoán vị thành viên trong từng họ, giữ kích thước siêu cạnh",
