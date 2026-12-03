@@ -44,6 +44,13 @@ fi
 SEEDS="${SEEDS:-1 11 111 1111 11111}"
 PY="${PY:-python}"
 case "$PY" in */*) PY="$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY")";; esac   # path -> absolute (we cd below)
+# libdgl.so needs libcudart.so.11.0 (and cublas / cusparse / curand) by name; the torch wheel's copies are
+# renamed, so `import dgl` before `import torch` fails. The nvidia-*-cu11 wheels of the env provide them.
+case "$PY" in */bin/*) ENV_DIR="$(dirname "$(dirname "$PY")")";; *) ENV_DIR="${CONDA_PREFIX:-/nonexistent}";; esac
+for d in "$ENV_DIR"/lib/python3*/site-packages/nvidia/*/lib; do
+    if [ -d "$d" ]; then LD_LIBRARY_PATH="$d${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; fi
+done
+export LD_LIBRARY_PATH
 STAGE="${1:-full}"
 # Original defaults (hidden 128, 2 layers, lr 1e-4, batch 256, dropout 0.3, 8 epochs); the epoch with the best validation AUC is scored, as M.
 ARGS=(--dataset xuetangx --raw_dir "$RAW" --x_dir "$X_DIR" --x_name "$X_NAME")   # code path of src_xuet, also for OULAD

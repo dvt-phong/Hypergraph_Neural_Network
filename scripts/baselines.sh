@@ -166,7 +166,10 @@ install_graph() {
     sed -e "s#whl/cu116#whl/$TORCH_GRAPH#" baseline/MST-GCN/requirements.txt > "$SLOG/req_graph.txt"
     pip_env "$PY_MSTGCN" -r "$SLOG/req_graph.txt" || return 1
     if (( HAS_GPU )); then
-        pip_env "$PY_MSTGCN" "${DGL_SPEC:-dgl<2}" -f https://data.dgl.ai/wheels/cu116/repo.html
+        pip_env "$PY_MSTGCN" "${DGL_SPEC:-dgl<2}" -f https://data.dgl.ai/wheels/cu116/repo.html || return 1
+        # libdgl.so links the CUDA 11 runtime by its plain name (libcudart.so.11.0, ...), which the torch
+        # wheel does not provide (its copies are renamed); these wheels do, run_mstgcn.sh puts them on LD_LIBRARY_PATH
+        pip_env "$PY_MSTGCN" nvidia-cuda-runtime-cu11 nvidia-cublas-cu11 nvidia-cusparse-cu11 nvidia-curand-cu11
     else
         pip_env "$PY_MSTGCN" "${DGL_SPEC:-dgl<2}" -f https://data.dgl.ai/wheels/repo.html
     fi
@@ -223,6 +226,7 @@ import os, sys
 def say(k, m): print(k, m, flush=True)
 say("OK", "python " + sys.version.split()[0])
 try:
+    import dgl                       # first, as xuetangx_graph_builder.py: torch loaded first would hide a missing libcudart
     import matplotlib; matplotlib.use("Agg")
     import numpy, pandas, sklearn, scipy, seaborn, tqdm, openpyxl, torch
     say("OK", "torch %s, numpy %s, pandas %s, scikit-learn %s" % (torch.__version__, numpy.__version__, pandas.__version__, sklearn.__version__))
@@ -247,6 +251,16 @@ check_env() {   # name python check-code  -> 0 when no FAIL
     if [[ ! -x "$py" ]]; then bad "env $name missing ($py)"; return 1; fi
     local libs=""
     [[ "$name" == "cfin" && -d "$CONDA_BASE/envs/cfin/lib" ]] && libs="$CONDA_BASE/envs/cfin/lib"
+    if [[ "$name" == "graph" ]]; then                  # the same CUDA libraries run_mstgcn.sh adds
+        local d; for d in "$CONDA_BASE"/envs/graph/lib/python3*/site-packages/nvidia/*/lib; do
+            if [[ -d "$d" ]]; then libs="$d${libs:+:$libs}"; fi
+        done
+        local libdgl; libdgl="$(ls "$CONDA_BASE"/envs/graph/lib/python3*/site-packages/dgl/libdgl.so 2>/dev/null | head -1)"
+        if [[ -n "$libdgl" ]]; then
+            local nf; nf="$(LD_LIBRARY_PATH="${libs:+$libs:}${LD_LIBRARY_PATH:-}" ldd "$libdgl" | awk '/not found/{print $1}' | tr '\n' ' ')"
+            if [[ -n "$nf" ]]; then bad "graph: libdgl.so cannot find $nf"; return 1; fi
+        fi
+    fi
     out="$(LD_LIBRARY_PATH="${libs:+$libs:}${LD_LIBRARY_PATH:-}" WANT_GPU="$HAS_GPU" timeout 600 "$py" -c "$code" 2>>"$SLOG/check_$name.err")" \
         || { [[ -n "$out" ]] || out="FAIL python exited with an error, see $SLOG/check_$name.err"; }
     while read -r k msg; do
@@ -268,7 +282,13 @@ for spec in "cfin|$PY_CFIN|install_cfin|$check_py_cfin" "catfhn|$PY_CATFHN|insta
             "$installer" || { bad "env $name: installation failed, see $SLOG/conda_$name.log and pip_$name.log"; continue; }
         fi
         f0=$FAIL
-        if ! check_env "$name" "$py" "$code"; then
+        if ! check_env "$name" "$py" "$code" && [[ "$name" == "graph" ]] && (( HAS_GPU )); then
+            echo "  env graph: adding the CUDA 11 runtime wheels that libdgl.so loads ..."
+            FAIL=$f0
+            pip_env "$PY_MSTGCN" nvidia-cuda-runtime-cu11 nvidia-cublas-cu11 nvidia-cusparse-cu11 nvidia-curand-cu11
+            check_env "$name" "$py" "$code" && continue
+        fi
+        if (( FAIL > f0 )); then
             echo "  env $name has problems: repairing (fresh install) ..."
             FAIL=$f0
             "$installer" || { bad "env $name: repair failed, see $SLOG/pip_$name.log"; continue; }
