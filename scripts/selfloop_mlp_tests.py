@@ -20,8 +20,10 @@ CELLS = ("M", "A4", "H", "A4H")
 def paired(table, a, b):
     both = table[[a, b]].dropna()
     diff = both[a] - both[b]
-    if len(diff) < 2:
-        return f"{a} − {b}: n={len(diff)}, not enough seeds"
+    if len(diff) == 0:
+        return f"{a:>4} − {b:<4}: no common seed"
+    if len(diff) == 1:
+        return f"{a:>4} − {b:<4}: {diff.iloc[0]:+.4f} (n=1, no test)"
     t, p = stats.ttest_rel(both[a], both[b])
     return (f"{a:>4} − {b:<4}: {diff.mean():+.4f} ± {diff.std(ddof=1):.4f} (n={len(diff)}, "
             f"t={t:+.2f}, p={p:.3f}) per seed {np.round(diff.values, 4).tolist()}")
@@ -45,8 +47,12 @@ def main(results_dir, data_dir):
         print(f"mean AUC: " + ", ".join(f"{c}={auc[c].mean():.4f}" for c in CELLS))
         print(paired(auc, "H", "A4H") + "   <- self-loop effect without MLP")
         print(paired(auc, "A4", "A4H") + "   <- MLP effect without self-loop")
-        t, p = stats.ttest_1samp(inter.dropna(), 0.0)
-        print(f"I = {inter.mean():+.4f} ± {inter.std(ddof=1):.4f} (t={t:+.2f}, p={p:.3f})")
+        inter = inter.dropna()
+        if len(inter) < 2:
+            print(f"I = {inter.mean():+.4f} (n={len(inter)}, no test)")
+        else:
+            t, p = stats.ttest_1samp(inter, 0.0)
+            print(f"I = {inter.mean():+.4f} ± {inter.std(ddof=1):.4f} (t={t:+.2f}, p={p:.3f})")
 
     pred_dir = results_dir / "predictions"
     if not pred_dir.exists():
