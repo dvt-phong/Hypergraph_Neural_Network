@@ -3,6 +3,8 @@
 #   python baseline/ML/XGBoost.py
 #   python baseline/ML/XGBoost.py --x-dir data/processed/oulad --x-name x55 --output-dir outputs/oulad/baselines/XGBoost
 #   python baseline/ML/XGBoost.py --with-course --output-dir outputs/baselines/XGBoost_course   (B2: X + one-hot course id)
+#   python baseline/ML/XGBoost.py --group-stats course user object --output-dir outputs/baselines/XGBoost_group
+#       (B3: X + the mean of X over the node's Course / User / Object hyperedges of hypergraph.npz)
 #
 # Input: X59 of the main model M (data/processed/simple/x59_s{seed}.npz, written by
 # src/3_features.py): same features and same train / validation / test as M for every seed.
@@ -16,6 +18,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import scipy.sparse as sp
 from sklearn.metrics import precision_recall_fscore_support, roc_auc_score
 from xgboost import XGBClassifier
 
@@ -30,6 +33,7 @@ MAX_ROUNDS = 3000                            # upper bound on the number of tree
 PATIENCE = 50                                # rounds without a better validation AUC
 SUBSAMPLE = 0.8                              # share of train rows per tree
 COLSAMPLE = 0.8                              # share of the 59 features per tree
+FAMILIES = ("course", "object", "user")      # edge_family codes 0, 1, 2 of hypergraph.npz (config.EDGE_FAMILIES)
 THRESHOLD = 0.5                              # ŷ = 1[p ≥ 0.5], as config.THRESHOLD of M
 METRICS = ("auc", "precision", "recall", "f1")
 RESULT_COLUMNS = (
@@ -44,11 +48,43 @@ def log(scope, message):
     print(f"[{time.strftime('%H:%M:%S')}][{scope}] {message}", flush=True)
 
 
+# Group statistics (B3): for every family f, the mean of X over the node's hyperedges of f,
+#   S_f = Dv_f^-1 · H_f · De_f^-1 · H_fᵀ · X     (rows of S_f: mean over hyperedges of the hyperedge means)
+# Course and User: one hyperedge per node, so S_f = mean of X over the course / the learner's enrollments
+# (the node included). Object: mean over the node's object hyperedges. The same hyperedges as M (built on
+# every enrollment, no label), one unlearned step of its propagation. A node without a hyperedge of f
+# (no object; a learner with one enrollment if size-1 hyperedges are not stored) gets NaN, which
+# XGBoost treats as missing.
+def group_statistics(x_all, hypergraph_path, families):
+    graph = np.load(hypergraph_path)
+    num_nodes = int(graph["num_nodes"])
+    if num_nodes != len(x_all):
+        raise SystemExit(f"hypergraph has {num_nodes:,} nodes, X has {len(x_all):,} rows")
+    family_of_member = graph["edge_family"][graph["edge_ids"]]
+    blocks = []
+    for family in families:
+        keep = family_of_member == FAMILIES.index(family)
+        edges, edge_index = np.unique(graph["edge_ids"][keep], return_inverse=True)
+        h = sp.csr_matrix((np.ones(keep.sum(), dtype=np.float32), (graph["node_ids"][keep], edge_index)),
+                          shape=(num_nodes, len(edges)))
+        edge_size = np.asarray(h.sum(axis=0)).ravel()                    # De
+        edge_mean = sp.diags(1.0 / edge_size) @ (h.T @ x_all)            # De^-1 · Hᵀ · X
+        node_degree = np.asarray(h.sum(axis=1)).ravel()                  # Dv
+        stats = (h @ edge_mean) / np.maximum(node_degree, 1)[:, None]
+        stats[node_degree == 0] = np.nan
+        log("group", f"{family}: {len(edges):,} hyperedges, {int((node_degree == 0).sum()):,} nodes without one")
+        blocks.append(stats.astype(np.float32))
+    return np.hstack(blocks)
+
+
 # X, label and enroll_id of train / validation / test of one seed.
 # with_course: X is followed by a one-hot of the course id (B2), the course context the hypergraph gives M.
-def load_splits(x_dir, x_name, seed, with_course=False):
+# group_stats: X is followed by the group statistics of these families (B3).
+def load_splits(x_dir, x_name, seed, with_course=False, group_stats=()):
     data = np.load(Path(x_dir) / f"{x_name}_s{seed}.npz")
     x_all = data["X"].astype(np.float32)
+    if group_stats:
+        x_all = np.hstack([x_all, group_statistics(x_all, Path(x_dir) / "hypergraph.npz", group_stats)])
     if with_course:
         courses, course_index = np.unique(data["course_id"], return_inverse=True)
         x_all = np.hstack([x_all, np.eye(len(courses), dtype=np.float32)[course_index]])
@@ -179,13 +215,20 @@ if __name__ == "__main__":
     parser.add_argument("--x-name", default="x59", help="x59 (XuetangX) or x55 (OULAD)")
     parser.add_argument("--output-dir", default=OUTPUT_DIR, help="folder for results.csv and predictions")
     parser.add_argument("--with-course", action="store_true", help="append a one-hot of the course id to X (B2)")
+    parser.add_argument("--group-stats", nargs="+", choices=FAMILIES, default=[],
+                        help="append the mean of X over the node's hyperedges of these families (B3)")
     arguments = parser.parse_args()
 
     for seed in arguments.seeds:
-        splits = load_splits(arguments.x_dir, arguments.x_name, seed, arguments.with_course)
+        splits = load_splits(arguments.x_dir, arguments.x_name, seed, arguments.with_course, tuple(arguments.group_stats))
         counts = []
         for name in SPLITS:
             counts.append(f"{name}={len(splits[name]['y']):,}")
         log("setup", f"seed {seed}: {arguments.x_name}, {splits['train']['x'].shape[1]} columns, " + ", ".join(counts))
-        run_one_seed(seed, splits, Path(arguments.output_dir), "XGBoost+course" if arguments.with_course else "XGBoost")
+        model_name = "XGBoost"
+        if arguments.group_stats:
+            model_name += "+group(" + ",".join(arguments.group_stats) + ")"
+        if arguments.with_course:
+            model_name += "+course"
+        run_one_seed(seed, splits, Path(arguments.output_dir), model_name)
     log("done", f"results and predictions in {arguments.output_dir}")
