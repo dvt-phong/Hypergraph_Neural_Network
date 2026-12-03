@@ -45,7 +45,7 @@ SEEDS="${SEEDS:-1 11 111 1111 11111}"
 PY="${PY:-python}"
 case "$PY" in */*) PY="$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY")";; esac   # path -> absolute (we cd below)
 STAGE="${1:-full}"
-# Original defaults (hidden 128, 2 layers, lr 1e-4, batch 256, dropout 0.3, 8 epochs); last epoch scored.
+# Original defaults (hidden 128, 2 layers, lr 1e-4, batch 256, dropout 0.3, 8 epochs); the epoch with the best validation AUC is scored, as M.
 ARGS=(--dataset xuetangx --raw_dir "$RAW" --x_dir "$X_DIR" --x_name "$X_NAME")   # code path of src_xuet, also for OULAD
 
 # 1. Original code at the pinned commit, plus our changes. setup always resets the clone to the

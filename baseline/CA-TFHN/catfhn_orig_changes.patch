@@ -429,11 +429,12 @@ index 4a01cf1..343caa2 100644
              else:
                  lstm_input = torch.cat((lstm_input, x), dim=1)
 diff --git a/train.py b/train.py
-index 768b97d..b85ddf1 100644
+index 768b97d..c13f89c 100644
 --- a/train.py
 +++ b/train.py
-@@ -1,6 +1,9 @@
+@@ -1,6 +1,10 @@
  import argparse
++import copy
 +import csv
  import os
  import pickle
@@ -442,7 +443,7 @@ index 768b97d..b85ddf1 100644
  import torch
  import numpy as np
  
-@@ -8,26 +11,59 @@ from torch import optim
+@@ -8,26 +12,59 @@ from torch import optim
  from src.models import *
  from torch_geometric.loader import NeighborLoader
  from tqdm import tqdm
@@ -454,9 +455,9 @@ index 768b97d..b85ddf1 100644
 +# strong-classmates graph), their model and hyperparameters (param_dict of the original). Only:
 +# - the graph of one seed (datastore/s<seed>/StrongClassmatesGraph.pkl) with train / val / test
 +#   masks; -r is both the split seed and the training seed (the original took -r but never used it);
-+# - as the original, 15 epochs without early stopping and the last epoch is scored; the validation
-+#   AUC is printed after every epoch instead of the test metrics, and validation and test are
-+#   scored once at the end;
++# - as the original, 15 epochs without early stopping; the validation AUC is computed after every
++#   epoch instead of the test metrics, the epoch with the best validation AUC is kept (as M) and
++#   validation and test are scored once at the end with its weights;
 +# - predictions and metrics (AUC, precision, recall, F1 at threshold 0.5, as the original) are
 +#   written like baseline/ML;
 +# - num_nodes is set: PyG 2.1 cannot infer it (no 'x') and takes max(edge_index) + 1, so when the last
@@ -506,7 +507,7 @@ index 768b97d..b85ddf1 100644
  graph = graph.to(device)
  
  # create graph loader
-@@ -39,13 +75,20 @@ train_loader = NeighborLoader(
+@@ -39,13 +76,20 @@ train_loader = NeighborLoader(
      shuffle=True
  )
  
@@ -534,7 +535,7 @@ index 768b97d..b85ddf1 100644
  
  # set the hyper parameters
  param_dict = dict({
-@@ -68,17 +111,71 @@ param_dict = dict({
+@@ -68,17 +112,72 @@ param_dict = dict({
      # DNN
      'dnn_input_f1': 16, 'dnn_hidden_f1': 16, 'dnn_hidden_f2': 8, 'dnn_hidden_f3': 4, 'dnn_output': 1
  })
@@ -603,8 +604,9 @@ index 768b97d..b85ddf1 100644
 +    return torch.cat(preds).numpy(), torch.cat(truths).numpy(), torch.cat(node_ids).numpy()
 +
 +
-+# train epoch_num epochs; validation AUC after each epoch (printed only); restart a model dead after epoch 1
++# train epoch_num epochs; validation AUC after each epoch, keep the best epoch; restart a model dead after epoch 1
 +epoch = 0
++best = {"auc": -1.0, "epoch": 0, "state": None}   # changed: checkpoint with the best validation AUC
 +while epoch < epoch_num:
 +    epoch += 1
 +    model.train()
@@ -614,7 +616,7 @@ index 768b97d..b85ddf1 100644
          optimizer.zero_grad()
          pred = model(sub_graph)
          batch_size = sub_graph['batch_size']
-@@ -88,31 +185,44 @@ for epoch in range(epoch_num):
+@@ -88,31 +187,50 @@ for epoch in range(epoch_num):
          optimizer.step()
          total_loss += float(loss) * pred.numel()
          total_examples += pred.numel()
@@ -628,10 +630,13 @@ index 768b97d..b85ddf1 100644
 +              f"std {prob.std():.1e}); restart {restarts} with seed {args.r + 1000 * restarts}", flush=True)
 +        model, optimizer = build_model(args.r + 1000 * restarts)
 +        epoch = 0
++        best = {"auc": -1.0, "epoch": 0, "state": None}
 +        continue
 +    val_auc = roc_auc_score(truth, prob)
 +    print(f"[seed {args.r}] Epoch: {epoch:03d}, Loss: {total_loss / total_examples:.4f}, "
 +          f"valid-auc={val_auc:.4f}", flush=True)
++    if val_auc > best["auc"]:                        # best = argmax_epoch AUC_val
++        best = {"auc": val_auc, "epoch": epoch, "state": copy.deepcopy(model.state_dict())}
  
 -    preds = []
 -    ground_truths = []
@@ -659,10 +664,13 @@ index 768b97d..b85ddf1 100644
 -    print(f"Epoch: {epoch:03d}, Test Recall: {recall:.4f}")
 -    print(f"Epoch: {epoch:03d}, Test AUC: {auc:.4f}")
 -    print(f"Epoch: {epoch:03d}, Test F1: {f1:.4f}")
-+# score validation and test once, with the weights of the last epoch
++model.load_state_dict(best["state"])
++print(f"[seed {args.r}] best epoch {best['epoch']} (valid-auc {best['auc']:.4f})", flush=True)
++
++# score validation and test once, with the weights of the best epoch
 +enroll_ids = graph.enroll_id.cpu().numpy()                                   # record_graph_id -> enroll_id
 +row = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "model": "CA-TFHN-orig", "seed": args.r, "restarts": restarts,
-+       "best_epoch": epoch, "epochs_run": epoch}
++       "best_epoch": best["epoch"], "epochs_run": epoch}
 +for split, prefix, loader in (('validation', 'val', val_loader), ('test', 'test', test_loader)):
 +    prob, truth, node_ids = predict(loader)
 +    # P = TP/(TP + FP), R = TP/(TP + FN), F1 = 2·P·R/(P + R) of the dropout class, ŷ = 1[p ≥ 0.5]
