@@ -29,6 +29,7 @@ SEEDS = (1, 11, 111, 1111, 11111)
 DEFAULT = {
     "use_hgnn": True,
     "use_mlp": True,
+    "use_hp": False,        # high-pass branch MLP_H(Δ·X) (ACM version A)
     "hgnn_layers": 2,
     "mlp_layers": 2,
     "hidden_dim": 128,
@@ -58,8 +59,13 @@ CONFIGS = {
     "full_do0.5": {"dropout": 0.5},
     "full_mlp1": {"mlp_layers": 1},
     "full_mlp3": {"mlp_layers": 3},
+    # ACM version A: low-pass (HGNN) + high-pass (MLP_H on Δ·X) + identity (MLP), joined at the end
+    "acm_a": {"use_hp": True},
+    "acm_a_wo_l": {"use_hp": True, "use_hgnn": False},
+    "acm_a_wo_i": {"use_hp": True, "use_mlp": False},
 }
 GROUP_A = ("full", "wo_hgnn", "wo_mlp")
+GROUP_ACM = ("acm_a", "acm_a_wo_l", "acm_a_wo_i")     # compared with full (= ACM w/o H)
 GROUP_B = ("full_hgnn1", "full_hgnn3", "full_dh32", "full_dh64", "full_dh256",
            "full_do0.1", "full_do0.5", "full_mlp1", "full_mlp3")
 

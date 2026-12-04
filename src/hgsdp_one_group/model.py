@@ -39,18 +39,26 @@ class MLPBranch(nn.Module):
         return z
 
 
-# logit = [Z_hg ‖ Z_self]·u + b; w/o HGNN: Z_self·u + b; w/o MLP: Z_hg·u + b.
+# logit = [Z_hg ‖ Z_hp ‖ Z_self]·u + b, every branch optional:
+#   Z_hg   low-pass  (HGNN on G),
+#   Z_hp   high-pass (MLP_H on Δ·X, Δ = I − G; ACM, Luan et al. 2022, version A: joined at the end),
+#   Z_self identity  (MLP on X).
 class HGSDP(nn.Module):
     def __init__(self, input_dim, settings):
         super().__init__()
-        if not settings["use_hgnn"] and not settings["use_mlp"]:
-            raise ValueError("the model needs the HGNN branch, the MLP branch or both")
+        use_hp = settings.get("use_hp", False)
+        if not (settings["use_hgnn"] or settings["use_mlp"] or use_hp):
+            raise ValueError("the model needs at least one branch")
         hidden_dim = settings["hidden_dim"]
         classifier_dim = 0
         self.hgnn = None
         self.mlp = None
+        self.hp = None
         if settings["use_hgnn"]:
             self.hgnn = HGNNBranch(input_dim, hidden_dim, settings["dropout"], settings["hgnn_layers"])
+            classifier_dim += hidden_dim
+        if use_hp:
+            self.hp = MLPBranch(input_dim, hidden_dim, settings["dropout"], settings["mlp_layers"])
             classifier_dim += hidden_dim
         if settings["use_mlp"]:
             self.mlp = MLPBranch(input_dim, hidden_dim, settings["dropout"], settings["mlp_layers"])
@@ -62,6 +70,8 @@ class HGSDP(nn.Module):
         parts = []
         if self.hgnn is not None:
             parts.append(self.hgnn(x, graph))                            # Z_hg
+        if self.hp is not None:
+            parts.append(self.hp(graph.highpass(x)))                     # Z_hp = MLP_H(Δ·X)
         if self.mlp is not None:
             parts.append(self.mlp(x))                                    # Z_self
         return self.classifier(torch.cat(parts, dim=1)).squeeze(-1)

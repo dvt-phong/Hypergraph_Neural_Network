@@ -96,3 +96,8 @@ class Hypergraph:
     def propagate(self, z):
         edge_z = torch.sparse.mm(self.H_T, z * self.node_scale) * self.edge_scale   # De^-1·H^T·Dv^-1/2·Z
         return torch.sparse.mm(self.H, edge_z) * self.node_scale                    # Dv^-1/2·H·(...)
+
+    # Δ·Z = (I − G)·Z, the high-pass filter (hypergraph Laplacian, Feng et al. 2019); G + Δ = I.
+    # Course (d(v) = 1): x_v minus the mean of its course.
+    def highpass(self, z):
+        return z - self.propagate(z)

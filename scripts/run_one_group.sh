@@ -9,9 +9,17 @@
 #   nohup bash scripts/run_one_group.sh B > /dev/null 2>&1 &
 #                                           experiment B: sensitivity of full (90 runs), after reading table 1
 #   bash scripts/run_one_group.sh status    runs done per experiment and dataset, last log lines
-#   bash scripts/run_one_group.sh tables    tables 1–3 again from the runs done so far, printed
+#   bash scripts/run_one_group.sh tables    tables 1–5 again from the runs done so far, printed
 #
-# A and B: XuetangX and OULAD run side by side, the configs of one dataset one after the other; at the
+# ACM (low-pass G, high-pass Δ = I − G, identity I; version A: three branches joined at the end):
+#   bash scripts/run_one_group.sh b3course  step 0a: XGBoost + mean of X over the course (both datasets)
+#   nohup bash scripts/run_one_group.sh ACM > /dev/null 2>&1 &
+#                                           step 1: acm_a (10 runs), compared with full of experiment A
+#   nohup bash scripts/run_one_group.sh ACM_ABL > /dev/null 2>&1 &
+#                                           step 3, only if acm_a is better: acm_a_wo_l, acm_a_wo_i (20 runs)
+#   Step 0b (AUC inside every course) and DeLong acm_a vs full are part of "tables".
+#
+# A, B, ACM, ACM_ABL: XuetangX and OULAD run side by side, the configs of one dataset one after the other; at the
 # end the tables are written (and the significance tests after A). DEVICE=cuda|cpu|auto (default auto).
 # GROUP=course (default), GROUP=object or GROUP=user chooses the hyperedge group of every step, e.g.
 #   GROUP=object bash scripts/run_one_group.sh smoke
@@ -35,20 +43,29 @@ esac
 LOGS="$OUT/logs"
 CONFIGS_A="full wo_hgnn wo_mlp"
 CONFIGS_B="full_hgnn1 full_hgnn3 full_dh32 full_dh64 full_dh256 full_do0.1 full_do0.5 full_mlp1 full_mlp3"
+CONFIGS_ACM="acm_a"
+CONFIGS_ACM_ABL="acm_a_wo_l acm_a_wo_i"
 DATASETS="xuetangx oulad"
 SEED_COUNT=5
 
-# Print tables 1–3 (the significance tests only once every A run is there).
+# Print tables 1–5 (the significance tests only once every A run is there; acm_a vs full and the
+# within-course AUC once acm_a has all its runs).
 tables() {
     "$PYTHON" "$CODE/summarize.py" --group "$GROUP"
-    local done_a
+    local done_a done_acm pairs="full:wo_hgnn full:wo_mlp"
     done_a=$(count_runs "$CONFIGS_A" "$DATASETS")
-    if [[ "$done_a" -eq $((3 * 2 * SEED_COUNT)) ]]; then
-        "$PYTHON" "$CODE/stats.py" --group "$GROUP" > /dev/null
-    else
-        echo "table 3 skipped: experiment A has $done_a of $((3 * 2 * SEED_COUNT)) runs"
+    done_acm=$(count_runs "$CONFIGS_ACM" "$DATASETS")
+    if [[ "$done_acm" -eq $((2 * SEED_COUNT)) ]]; then
+        pairs="$pairs acm_a:full"
     fi
-    for TABLE in table1_ablation table2_sensitivity table3_significance; do
+    if [[ "$done_a" -eq $((3 * 2 * SEED_COUNT)) ]]; then
+        # shellcheck disable=SC2086
+        "$PYTHON" "$CODE/stats.py" --group "$GROUP" --pairs $pairs > /dev/null
+        "$PYTHON" "$CODE/within_course.py" --group "$GROUP"
+    else
+        echo "tables 3 and 5 skipped: experiment A has $done_a of $((3 * 2 * SEED_COUNT)) runs"
+    fi
+    for TABLE in table1_ablation table2_sensitivity table3_significance table4_acm table5_within_course; do
         if [[ -f "$OUT/tables/$TABLE.csv" ]]; then
             echo; echo "== $TABLE"
             sed 's/^\xEF\xBB\xBF//' "$OUT/tables/$TABLE.csv" | column -s, -t
@@ -68,7 +85,7 @@ count_runs() {
 }
 
 status() {
-    for EXPERIMENT in A B; do
+    for EXPERIMENT in A B ACM ACM_ABL; do
         local configs="CONFIGS_$EXPERIMENT"
         local count
         count=$(echo ${!configs} | wc -w)
@@ -127,11 +144,30 @@ experiment() {
     echo "[$(date +%T)] done, tables in $OUT/tables" | tee -a "$driver"
 }
 
+# Step 0a of ACM: XGBoost on [X ‖ mean of X over the node's course] (B3 with the Course group only).
+b3course() {
+    "$PYTHON" "$ROOT/baseline/ML/XGBoost.py" --group-stats course \
+        --output-dir "$ROOT/outputs/baselines/XGBoost_group_course"
+    "$PYTHON" "$ROOT/baseline/ML/XGBoost.py" --x-dir "$ROOT/data/processed/oulad" --x-name x55 --group-stats course \
+        --output-dir "$ROOT/outputs/oulad/baselines/XGBoost_group_course"
+    for RESULTS in "$ROOT/outputs/baselines/XGBoost_group_course/results.csv" \
+                   "$ROOT/outputs/oulad/baselines/XGBoost_group_course/results.csv"; do
+        "$PYTHON" -c "
+import csv, sys, statistics as s
+rows = list(csv.DictReader(open(sys.argv[1], encoding='utf-8')))
+v = [float(r['test_auc']) for r in rows]
+print(sys.argv[1], f'{len(v)} seeds, test AUC {s.mean(v):.4f} ± {s.stdev(v):.4f}')" "$RESULTS"
+    done
+}
+
 case "${1:-}" in
     smoke) smoke ;;
     A) experiment A "$CONFIGS_A" ;;
     B) experiment B "$CONFIGS_B" ;;
+    ACM) experiment ACM "$CONFIGS_ACM" ;;
+    ACM_ABL) experiment ACM_ABL "$CONFIGS_ACM_ABL" ;;
+    b3course) b3course ;;
     status) status ;;
     tables) tables ;;
-    *) echo "usage: bash scripts/run_one_group.sh smoke|A|B|status|tables" >&2; exit 1 ;;
+    *) echo "usage: bash scripts/run_one_group.sh smoke|A|B|ACM|ACM_ABL|b3course|status|tables" >&2; exit 1 ;;
 esac

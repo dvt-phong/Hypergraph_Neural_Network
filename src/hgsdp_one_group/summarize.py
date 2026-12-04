@@ -1,6 +1,7 @@
-# Gather the run JSON files into two tables (mean ± std over the seeds, std with n − 1):
+# Gather the run JSON files into tables (mean ± std over the seeds, std with n − 1):
 #   <out>/tables/table1_ablation.csv      full, wo_hgnn, wo_mlp: test AUC, precision, recall, F1
 #   <out>/tables/table2_sensitivity.csv   one row per hyperparameter value: validation and test AUC
+#   <out>/tables/table4_acm.csv           full (= ACM w/o H) and the ACM version A configs run so far
 # A config with some seeds missing stops the script; a config with no run yet is skipped.
 #   python src/hgsdp_one_group/summarize.py
 
@@ -54,10 +55,10 @@ def write_table(path, columns, rows):
     print(f"Wrote {path} ({len(rows)} rows)")
 
 
-def table1(runs):
+def table1(runs, configs=config.GROUP_A):
     rows = []
     for dataset in config.DATASETS:
-        for config_name in config.GROUP_A:
+        for config_name in configs:
             results = seed_results(runs, dataset, config_name)
             if results is None:
                 print(f"skip {dataset} {config_name}: no run yet")
@@ -103,3 +104,7 @@ if __name__ == "__main__":
     write_table(out / "tables" / "table2_sensitivity.csv",
                 ("dataset", "hyperparameter", "value", "default", "config", "seeds", "val_auc", "test_auc"),
                 table2(runs))
+    if any(name in config.GROUP_ACM for _, name in runs):
+        write_table(out / "tables" / "table4_acm.csv",
+                    ("dataset", "config", "seeds", "auc", "precision", "recall", "f1", "best_epoch"),
+                    table1(runs, ("full",) + config.GROUP_ACM))
