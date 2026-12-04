@@ -2,7 +2,7 @@
 # ranks the courses gets 0.5 here; a gain inside the courses is what a high-pass channel should give.
 # Courses with fewer than 30 test nodes or with one class only are skipped; the mean over courses is
 # weighted by the number of test nodes.
-#   python src/hgsdp_one_group/within_course.py                       (full, wo_hgnn, acm_a, those run)
+#   python src/hgsdp_one_group/within_course.py                       (full, wo_hgnn, acm_a, acm_b: those run)
 #   python src/hgsdp_one_group/within_course.py --configs full acm_a
 # Output: <out>/tables/table5_within_course.csv
 
@@ -37,7 +37,7 @@ def within_course(path, course_id):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="AUC inside every course, from the saved test predictions.")
-    parser.add_argument("--configs", nargs="+", default=["full", "wo_hgnn", "acm_a"])
+    parser.add_argument("--configs", nargs="+", default=["full", "wo_hgnn", "acm_a", "acm_b"])
     parser.add_argument("--group", choices=config.GROUPS, default="course")
     parser.add_argument("--out", help="default: the output folder of the group")
     arguments = parser.parse_args()

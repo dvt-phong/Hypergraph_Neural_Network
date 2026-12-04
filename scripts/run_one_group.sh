@@ -9,17 +9,29 @@
 #   nohup bash scripts/run_one_group.sh B > /dev/null 2>&1 &
 #                                           experiment B: sensitivity of full (90 runs), after reading table 1
 #   bash scripts/run_one_group.sh status    runs done per experiment and dataset, last log lines
-#   bash scripts/run_one_group.sh tables    tables 1–5 again from the runs done so far, printed
+#   bash scripts/run_one_group.sh tables    tables 1–7 again from the runs done so far, printed
 #
-# ACM (low-pass G, high-pass Δ = I − G, identity I; version A: three branches joined at the end):
+# ACM (low-pass G, high-pass Δ = I − G, identity I). Version A: three branches joined at the end;
+# version B (acm_b): two adaptive filterbank layers, the channels mixed per node with α.
 #   bash scripts/run_one_group.sh b3course  step 0a: XGBoost + mean of X over the course (both datasets)
+#   nohup bash scripts/run_one_group.sh ACM_DIAG > /dev/null 2>&1 &
+#                                           step 0: MLP(Δ·X), MLP(G·X) (20 runs); MLP(X) is wo_hgnn
 #   nohup bash scripts/run_one_group.sh ACM > /dev/null 2>&1 &
 #                                           step 1: acm_a (10 runs), compared with full of experiment A
+#   nohup bash scripts/run_one_group.sh ACM_B > /dev/null 2>&1 &
+#                                           step 1: acm_b (10 runs)
 #   nohup bash scripts/run_one_group.sh ACM_ABL > /dev/null 2>&1 &
-#                                           step 3, only if acm_a is better: acm_a_wo_l, acm_a_wo_i (20 runs)
-#   Step 0b (AUC inside every course) and DeLong acm_a vs full are part of "tables".
+#                                           ablation of A: acm_a_wo_l, acm_a_wo_i (20 runs)
+#   nohup bash scripts/run_one_group.sh ACM_B_ABL > /dev/null 2>&1 &
+#                                           step 2, ablation of B: w/o H, w/o L, w/o I, fixed α, + MLP (50 runs)
+#   nohup bash scripts/run_one_group.sh ACM_B_SENS > /dev/null 2>&1 &
+#                                           step 3: T 1/5/10, layers 1/3, d 32/64/256, dropout .1/.5 (100 runs)
+#   nohup bash scripts/run_one_group.sh ACM_B_AUX > /dev/null 2>&1 &
+#                                           later, optional: acm_b + per-channel auxiliary losses, λ = 0.1 (10 runs)
+#   "tables" adds, once the runs are complete: AUC inside every course (table 5), DeLong acm_a vs full,
+#   acm_b vs acm_b_wo_h and acm_b vs full (table 3), sensitivity of acm_b (table 6), α of acm_b (table 7).
 #
-# A, B, ACM, ACM_ABL: XuetangX and OULAD run side by side, the configs of one dataset one after the other; at the
+# Every experiment: XuetangX and OULAD run side by side, the configs of one dataset one after the other; at the
 # end the tables are written (and the significance tests after A). DEVICE=cuda|cpu|auto (default auto).
 # GROUP=course (default), GROUP=object or GROUP=user chooses the hyperedge group of every step, e.g.
 #   GROUP=object bash scripts/run_one_group.sh smoke
@@ -45,27 +57,40 @@ CONFIGS_A="full wo_hgnn wo_mlp"
 CONFIGS_B="full_hgnn1 full_hgnn3 full_dh32 full_dh64 full_dh256 full_do0.1 full_do0.5 full_mlp1 full_mlp3"
 CONFIGS_ACM="acm_a"
 CONFIGS_ACM_ABL="acm_a_wo_l acm_a_wo_i"
+CONFIGS_ACM_DIAG="mlp_dx mlp_gx"
+CONFIGS_ACM_B="acm_b"
+CONFIGS_ACM_B_ABL="acm_b_wo_h acm_b_wo_l acm_b_wo_i acm_b_fixed acm_b_mlp"
+CONFIGS_ACM_B_SENS="acm_b_t1 acm_b_t5 acm_b_t10 acm_b_l1 acm_b_l3 acm_b_dh32 acm_b_dh64 acm_b_dh256 acm_b_do0.1 acm_b_do0.5"
+CONFIGS_ACM_B_AUX="acm_b_aux"
+EXPERIMENTS="A B ACM_DIAG ACM ACM_B ACM_ABL ACM_B_ABL ACM_B_SENS ACM_B_AUX"
 DATASETS="xuetangx oulad"
 SEED_COUNT=5
 
-# Print tables 1–5 (the significance tests only once every A run is there; acm_a vs full and the
-# within-course AUC once acm_a has all its runs).
+# True when every run of these configs (both datasets, 5 seeds) is there.
+complete() {
+    [[ $(count_runs "$1" "$DATASETS") -eq $(($(echo $1 | wc -w) * 2 * SEED_COUNT)) ]]
+}
+
+# Print tables 1–7. The significance tests and the within-course AUC need every A run; a pair with
+# ACM is added once its runs are complete.
 tables() {
     "$PYTHON" "$CODE/summarize.py" --group "$GROUP"
-    local done_a done_acm pairs="full:wo_hgnn full:wo_mlp"
-    done_a=$(count_runs "$CONFIGS_A" "$DATASETS")
-    done_acm=$(count_runs "$CONFIGS_ACM" "$DATASETS")
-    if [[ "$done_acm" -eq $((2 * SEED_COUNT)) ]]; then
-        pairs="$pairs acm_a:full"
-    fi
-    if [[ "$done_a" -eq $((3 * 2 * SEED_COUNT)) ]]; then
+    local pairs="full:wo_hgnn full:wo_mlp"
+    if complete "acm_a"; then pairs="$pairs acm_a:full"; fi
+    if complete "acm_b"; then pairs="$pairs acm_b:full"; fi
+    if complete "acm_b acm_b_wo_h"; then pairs="$pairs acm_b:acm_b_wo_h"; fi
+    if complete "$CONFIGS_A"; then
         # shellcheck disable=SC2086
         "$PYTHON" "$CODE/stats.py" --group "$GROUP" --pairs $pairs > /dev/null
         "$PYTHON" "$CODE/within_course.py" --group "$GROUP"
     else
-        echo "tables 3 and 5 skipped: experiment A has $done_a of $((3 * 2 * SEED_COUNT)) runs"
+        echo "tables 3 and 5 skipped: experiment A has $(count_runs "$CONFIGS_A" "$DATASETS") of $((3 * 2 * SEED_COUNT)) runs"
     fi
-    for TABLE in table1_ablation table2_sensitivity table3_significance table4_acm table5_within_course; do
+    if complete "acm_b"; then
+        "$PYTHON" "$CODE/alpha.py" --group "$GROUP"
+    fi
+    for TABLE in table1_ablation table2_sensitivity table3_significance table4_acm table5_within_course \
+                 table6_acm_b_sensitivity table7_alpha; do
         if [[ -f "$OUT/tables/$TABLE.csv" ]]; then
             echo; echo "== $TABLE"
             sed 's/^\xEF\xBB\xBF//' "$OUT/tables/$TABLE.csv" | column -s, -t
@@ -85,7 +110,7 @@ count_runs() {
 }
 
 status() {
-    for EXPERIMENT in A B ACM ACM_ABL; do
+    for EXPERIMENT in $EXPERIMENTS; do
         local configs="CONFIGS_$EXPERIMENT"
         local count
         count=$(echo ${!configs} | wc -w)
@@ -109,7 +134,7 @@ smoke() {
     "$PYTHON" -c "import torch, sklearn, scipy; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())"
     for DATASET in oulad xuetangx; do
         # shellcheck disable=SC2086
-        "$PYTHON" "$CODE/train.py" --group "$GROUP" --dataset "$DATASET" --config $CONFIGS_A --seeds 1 \
+        "$PYTHON" "$CODE/train.py" --group "$GROUP" --dataset "$DATASET" --config $CONFIGS_A acm_a acm_b --seeds 1 \
             --epochs 20 --device "$DEVICE" --out "/tmp/one_group_smoke_$GROUP" 2>&1 | grep -E "\[(setup|test)\]|Error|Traceback" \
             | grep -v "settings="
     done
@@ -160,14 +185,19 @@ print(sys.argv[1], f'{len(v)} seeds, test AUC {s.mean(v):.4f} ± {s.stdev(v):.4f
     done
 }
 
-case "${1:-}" in
+COMMAND="${1:-}"
+case "$COMMAND" in
     smoke) smoke ;;
-    A) experiment A "$CONFIGS_A" ;;
-    B) experiment B "$CONFIGS_B" ;;
-    ACM) experiment ACM "$CONFIGS_ACM" ;;
-    ACM_ABL) experiment ACM_ABL "$CONFIGS_ACM_ABL" ;;
     b3course) b3course ;;
     status) status ;;
     tables) tables ;;
-    *) echo "usage: bash scripts/run_one_group.sh smoke|A|B|ACM|ACM_ABL|b3course|status|tables" >&2; exit 1 ;;
+    *)
+        if [[ " $EXPERIMENTS " == *" $COMMAND "* ]]; then
+            CONFIGS_OF="CONFIGS_$COMMAND"
+            experiment "$COMMAND" "${!CONFIGS_OF}"
+        else
+            echo "usage: bash scripts/run_one_group.sh smoke|b3course|status|tables|${EXPERIMENTS// /|}" >&2
+            exit 1
+        fi
+        ;;
 esac

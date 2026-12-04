@@ -21,7 +21,7 @@ from torch.nn import functional as F
 
 import config
 from data import Hypergraph, load
-from model import HGSDP
+from model import build_model
 
 
 def log(scope, message):
@@ -83,7 +83,7 @@ def run(group, dataset, config_name, seed, settings, device, out):
         labels[split] = data["labels"][data[f"{split}_index"]]
     train_labels = torch.as_tensor(labels["train"], device=device)        # the loss sees only these labels
 
-    model = HGSDP(x.shape[1], settings).to(device)
+    model = build_model(x.shape[1], settings).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=settings["learning_rate"],
                                  weight_decay=settings["weight_decay"])
     log("setup", f"{dataset} {config_name} seed {seed}: {graph.num_nodes:,} nodes, "
@@ -98,7 +98,13 @@ def run(group, dataset, config_name, seed, settings, device, out):
         # Full batch: forward over every node, BCE on the train nodes only.
         model.train()
         optimizer.zero_grad()
-        loss = F.binary_cross_entropy_with_logits(model(x, graph)[index["train"]], train_labels)
+        train_logits = model(x, graph)[index["train"]]
+        loss = F.binary_cross_entropy_with_logits(train_logits, train_labels)
+        if settings.get("aux_lambda", 0.0) > 0:
+            # L_total = L_main + λ·Σ_c BCE(σ(H_c^(L)·w_c'), y), train nodes only
+            for aux_logits in model.aux_logits:
+                loss = loss + settings["aux_lambda"] * F.binary_cross_entropy_with_logits(
+                    aux_logits[index["train"]], train_labels)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), settings["clip_norm"])
         optimizer.step()
@@ -111,8 +117,11 @@ def run(group, dataset, config_name, seed, settings, device, out):
             else:
                 stale += settings["eval_every"]
             if epoch % 50 == 0:
+                # train AUC with dropout on (the training forward), to watch the train-validation gap
+                train_auc = roc_auc_score(labels["train"], train_logits.detach().cpu().numpy())
                 log("train", f"{dataset} {config_name} seed {seed} epoch {epoch}: loss={loss.item():.4f}, "
-                             f"val_auc={validation_auc:.4f} (best {best['auc']:.4f} at {best['epoch']})")
+                             f"train_auc={train_auc:.4f}, val_auc={validation_auc:.4f} "
+                             f"(best {best['auc']:.4f} at {best['epoch']})")
             if stale >= settings["patience"]:
                 log("train", f"{dataset} {config_name} seed {seed}: early stopping at epoch {epoch}")
                 break
@@ -120,17 +129,23 @@ def run(group, dataset, config_name, seed, settings, device, out):
     # Score validation and test once, with the weights of the best validation AUC.
     model.load_state_dict(best["state"])
     scores = {}
-    for split in ("validation", "test"):
+    for split in ("train", "validation", "test"):
         probabilities = predict(model, x, graph, index[split])
         scores[split] = metrics(labels[split], probabilities, settings["threshold"])
+    # probabilities (and α of acm_b) are those of the last forward: the test nodes
+    extra = {}
+    if hasattr(model, "alphas"):
+        # α_c of every layer for the test nodes: [layers, test nodes, channels]
+        extra = {"alpha": model.alphas()[:, index["test"]].cpu().numpy(),
+                 "channels": np.array(list(settings["channels"]))}
     prediction_path = out / "predictions" / dataset / f"{config_name}_seed{seed}.npz"
     prediction_path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(prediction_path, node=data["test_index"], y_true=labels["test"],
-                        prob=probabilities)
+                        prob=probabilities, **extra)
 
     result = {"group": group, "dataset": dataset, "config": config_name, "seed": seed, "settings": settings,
               "best_epoch": best["epoch"], "epochs_run": epoch,
-              "val_auc": scores["validation"]["auc"]}
+              "train_auc": scores["train"]["auc"], "val_auc": scores["validation"]["auc"]}
     for name in scores["test"]:
         result[f"test_{name}"] = scores["test"][name]
     result.update({"minutes": (time.perf_counter() - started) / 60, "device": str(device),
