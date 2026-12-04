@@ -7,7 +7,7 @@
 #
 #   nohup bash scripts/run_one_group.sh A > /dev/null 2>&1 &     (goes on after the SSH session ends)
 #   nohup bash scripts/run_one_group.sh B > /dev/null 2>&1 &
-#   PYTHON=/path/to/python DEVICE=cuda bash scripts/run_one_group.sh A
+#   DEVICE=cuda bash scripts/run_one_group.sh A     (python of the active environment)
 #
 # Results: outputs/one_group/runs, predictions, tables; logs: outputs/one_group/logs/<A|B>_<stamp>_*.log
 
@@ -21,14 +21,8 @@ case "$EXPERIMENT" in
     *) echo "usage: bash scripts/run_one_group.sh A|B" >&2; exit 1 ;;
 esac
 
-PYTHON="${PYTHON:-}"
-if [[ -z "$PYTHON" ]]; then
-    if [[ -x "$ROOT/.venv/bin/python" ]]; then
-        PYTHON="$ROOT/.venv/bin/python"
-    else
-        PYTHON="$(command -v python3)"
-    fi
-fi
+# The python of the active environment (conda activate / source .venv/bin/activate).
+PYTHON="${PYTHON:-$(command -v python || command -v python3)}"
 DEVICE="${DEVICE:-auto}"
 CODE="$ROOT/src/hgsdp_one_group"
 LOGS="$ROOT/outputs/one_group/logs"
