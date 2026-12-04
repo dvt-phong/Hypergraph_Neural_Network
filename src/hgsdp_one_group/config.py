@@ -1,4 +1,4 @@
-# Config of HG-SDP with one hyperedge group (Course or Object), W = I, no self-loop.
+# Config of HG-SDP with one hyperedge group (Course, Object or User), W = I, no self-loop.
 # Reads the features of the existing pipelines unchanged:
 #   XuetangX: src/3_features.py               -> data/processed/simple/x59_s{seed}.npz
 #   OULAD:    baseline/new_dataset/OULAD/3_features.py -> data/processed/oulad/x55_s{seed}.npz
@@ -8,12 +8,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUTS = ROOT / "outputs" / "one_group"
-GROUPS = ("course", "object")
+GROUPS = ("course", "object", "user")
 # Family order of hypergraph.npz written by step 4 of the existing pipelines (src/4_hypergraph.py).
 OLD_EDGE_FAMILIES = ("course", "object", "user", "self_loop")
 
 
-# Output folder of one group: outputs/one_group (Course), outputs/one_group_object (Object).
+# Output folder of one group: outputs/one_group (Course), outputs/one_group_<group> (Object, User).
 def output_dir(group):
     if group == "course":
         return OUTPUTS

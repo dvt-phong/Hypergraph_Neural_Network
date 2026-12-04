@@ -13,10 +13,10 @@
 #
 # A and B: XuetangX and OULAD run side by side, the configs of one dataset one after the other; at the
 # end the tables are written (and the significance tests after A). DEVICE=cuda|cpu|auto (default auto).
-# GROUP=course (default) or GROUP=object chooses the hyperedge group of every step, e.g.
+# GROUP=course (default), GROUP=object or GROUP=user chooses the hyperedge group of every step, e.g.
 #   GROUP=object bash scripts/run_one_group.sh smoke
 #   GROUP=object nohup bash scripts/run_one_group.sh A > /dev/null 2>&1 &
-# Results: outputs/one_group (Course) or outputs/one_group_object (Object): runs, predictions, tables,
+# Results: outputs/one_group (Course), outputs/one_group_object, outputs/one_group_user: runs, predictions, tables,
 # logs/<A|B>_<stamp>_*.log
 
 set -euo pipefail
@@ -29,7 +29,8 @@ GROUP="${GROUP:-course}"
 case "$GROUP" in
     course) OUT="$ROOT/outputs/one_group" ;;
     object) OUT="$ROOT/outputs/one_group_object" ;;
-    *) echo "GROUP must be course or object" >&2; exit 1 ;;
+    user) OUT="$ROOT/outputs/one_group_user" ;;
+    *) echo "GROUP must be course, object or user" >&2; exit 1 ;;
 esac
 LOGS="$OUT/logs"
 CONFIGS_A="full wo_hgnn wo_mlp"
@@ -96,7 +97,7 @@ smoke() {
             | grep -v "settings="
     done
     echo "smoke test done: one [test] line per config (course: 247 hyperedges on XuetangX, 22 on OULAD;"
-    echo "object: 22,421 on XuetangX, 3,465 on OULAD)"
+    echo "object: 22,421 on XuetangX, 3,465 on OULAD; user: 64,672 on XuetangX, 3,538 on OULAD)"
 }
 
 experiment() {

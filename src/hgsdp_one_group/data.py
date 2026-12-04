@@ -1,4 +1,4 @@
-# Data of one seed and the hypergraph of one hyperedge group (Course or Object).
+# Data of one seed and the hypergraph of one hyperedge group (Course, Object or User).
 
 import numpy as np
 import torch
@@ -31,21 +31,31 @@ def course_memberships(data):
     return np.arange(len(edge_of_node)), edge_of_node
 
 
-# Object: one hyperedge per learning object (video, problem, forum thread, ... of a course; OULAD: one
-# site of a module presentation), with the enrollments that used it in course days 0–34. Read from the
-# hypergraph.npz of step 4 of the existing pipeline (family "object", |e| ≥ 2 already). A node may be
-# in many Object hyperedges, or in none (no object used): then it has no neighbour.
-def object_memberships(data):
+# Memberships of one family of the hypergraph.npz of step 4 of the existing pipeline (|e| ≥ 2 already).
+def old_family_memberships(data, family):
     path = config.DATASETS[data["dataset"]]["dir"] / "hypergraph.npz"
     with np.load(path) as bundle:
         if int(bundle["num_nodes"]) != len(data["labels"]):
             raise ValueError(f"{path} and the features do not have the same nodes")
-        object_edge = bundle["edge_family"] == config.OLD_EDGE_FAMILIES.index("object")
-        member = object_edge[bundle["edge_ids"]]
+        family_edge = bundle["edge_family"] == config.OLD_EDGE_FAMILIES.index(family)
+        member = family_edge[bundle["edge_ids"]]
         return bundle["node_ids"][member], bundle["edge_ids"][member]
 
 
-MEMBERSHIPS = {"course": course_memberships, "object": object_memberships}
+# Object: one hyperedge per learning object (video, problem, forum thread, ... of a course; OULAD: one
+# site of a module presentation), with the enrollments that used it in course days 0–34. A node may be
+# in many Object hyperedges, or in none (no object used): then it has no neighbour.
+def object_memberships(data):
+    return old_family_memberships(data, "object")
+
+
+# User: one hyperedge per learner, with all their enrollments (every course, whatever its start date).
+# A learner with one enrollment has no hyperedge (|e| ≥ 2): that node has no neighbour.
+def user_memberships(data):
+    return old_family_memberships(data, "user")
+
+
+MEMBERSHIPS = {"course": course_memberships, "object": object_memberships, "user": user_memberships}
 
 
 # Hypergraph of one group over every node (train, validation and test: transductive, features only).

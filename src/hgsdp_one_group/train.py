@@ -1,4 +1,4 @@
-# Train HG-SDP with one hyperedge group (Course or Object) for one dataset, some configs and seeds.
+# Train HG-SDP with one hyperedge group (Course, Object or User) for one dataset, some configs and seeds.
 #   python src/hgsdp_one_group/train.py --dataset xuetangx --config full wo_hgnn wo_mlp
 #   python src/hgsdp_one_group/train.py --dataset oulad --config full --seeds 1 --epochs 20   (quick test)
 #   python src/hgsdp_one_group/train.py --group object --dataset oulad --config full wo_mlp
