@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# HG-SDP with the Course hyperedges only (src/hgsdp_one_group). Every step is one command, run with the
+# HG-SDP with one hyperedge group (src/hgsdp_one_group). Every step is one command, run with the
 # python of the active environment (conda activate / source .venv/bin/activate):
 #
 #   bash scripts/run_one_group.sh smoke     quick test: seed 1, 20 epochs, A configs, both datasets
@@ -13,7 +13,11 @@
 #
 # A and B: XuetangX and OULAD run side by side, the configs of one dataset one after the other; at the
 # end the tables are written (and the significance tests after A). DEVICE=cuda|cpu|auto (default auto).
-# Results: outputs/one_group/runs, predictions, tables; logs: outputs/one_group/logs/<A|B>_<stamp>_*.log
+# GROUP=course (default) or GROUP=object chooses the hyperedge group of every step, e.g.
+#   GROUP=object bash scripts/run_one_group.sh smoke
+#   GROUP=object nohup bash scripts/run_one_group.sh A > /dev/null 2>&1 &
+# Results: outputs/one_group (Course) or outputs/one_group_object (Object): runs, predictions, tables,
+# logs/<A|B>_<stamp>_*.log
 
 set -euo pipefail
 
@@ -21,7 +25,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON="${PYTHON:-$(command -v python || command -v python3)}"
 DEVICE="${DEVICE:-auto}"
 CODE="$ROOT/src/hgsdp_one_group"
-OUT="$ROOT/outputs/one_group"
+GROUP="${GROUP:-course}"
+case "$GROUP" in
+    course) OUT="$ROOT/outputs/one_group" ;;
+    object) OUT="$ROOT/outputs/one_group_object" ;;
+    *) echo "GROUP must be course or object" >&2; exit 1 ;;
+esac
 LOGS="$OUT/logs"
 CONFIGS_A="full wo_hgnn wo_mlp"
 CONFIGS_B="full_hgnn1 full_hgnn3 full_dh32 full_dh64 full_dh256 full_do0.1 full_do0.5 full_mlp1 full_mlp3"
@@ -30,11 +39,11 @@ SEED_COUNT=5
 
 # Print tables 1–3 (the significance tests only once every A run is there).
 tables() {
-    "$PYTHON" "$CODE/summarize.py"
+    "$PYTHON" "$CODE/summarize.py" --group "$GROUP"
     local done_a
     done_a=$(count_runs "$CONFIGS_A" "$DATASETS")
     if [[ "$done_a" -eq $((3 * 2 * SEED_COUNT)) ]]; then
-        "$PYTHON" "$CODE/stats.py" > /dev/null
+        "$PYTHON" "$CODE/stats.py" --group "$GROUP" > /dev/null
     else
         echo "table 3 skipped: experiment A has $done_a of $((3 * 2 * SEED_COUNT)) runs"
     fi
@@ -67,7 +76,7 @@ status() {
         done
     done
     echo
-    echo "running: $(pgrep -fc "hgsdp_one_group/train.py" 2> /dev/null || echo 0) train.py process(es)"
+    echo "group $GROUP, all groups running: $(pgrep -fc "hgsdp_one_group/train.py" 2> /dev/null || echo 0) train.py process(es)"
     for LOG in $(ls -t "$LOGS"/*_xuetangx.log "$LOGS"/*_oulad.log 2> /dev/null | head -n 2); do
         echo; echo "== $LOG"
         grep -E "\[(test|train)\]|Error|Traceback" "$LOG" | tail -n 3 || true
@@ -78,15 +87,16 @@ status() {
 }
 
 smoke() {
-    echo "python $PYTHON, device $DEVICE"
+    echo "python $PYTHON, device $DEVICE, group $GROUP"
     "$PYTHON" -c "import torch, sklearn, scipy; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())"
     for DATASET in oulad xuetangx; do
         # shellcheck disable=SC2086
-        "$PYTHON" "$CODE/train.py" --dataset "$DATASET" --config $CONFIGS_A --seeds 1 --epochs 20 \
-            --device "$DEVICE" --out /tmp/one_group_smoke 2>&1 | grep -E "\[(setup|test)\]|Error|Traceback" \
+        "$PYTHON" "$CODE/train.py" --group "$GROUP" --dataset "$DATASET" --config $CONFIGS_A --seeds 1 \
+            --epochs 20 --device "$DEVICE" --out "/tmp/one_group_smoke_$GROUP" 2>&1 | grep -E "\[(setup|test)\]|Error|Traceback" \
             | grep -v "settings="
     done
-    echo "smoke test done: XuetangX must show 247 course hyperedges, OULAD 22, one [test] line per config"
+    echo "smoke test done: one [test] line per config (course: 247 hyperedges on XuetangX, 22 on OULAD;"
+    echo "object: 22,421 on XuetangX, 3,465 on OULAD)"
 }
 
 experiment() {
@@ -95,12 +105,12 @@ experiment() {
     stamp="$(date +%d-%m-%Y_%H-%M)"
     mkdir -p "$LOGS"
     driver="$LOGS/${experiment}_${stamp}_driver.log"
-    echo "[$(date +%T)] experiment $experiment: $configs, python $PYTHON, device $DEVICE" | tee -a "$driver"
+    echo "[$(date +%T)] experiment $experiment, group $GROUP: $configs, python $PYTHON, device $DEVICE" | tee -a "$driver"
 
     local pids=() dataset
     for dataset in $DATASETS; do
         # shellcheck disable=SC2086
-        "$PYTHON" "$CODE/train.py" --dataset "$dataset" --config $configs --device "$DEVICE" \
+        "$PYTHON" "$CODE/train.py" --group "$GROUP" --dataset "$dataset" --config $configs --device "$DEVICE" \
             > "$LOGS/${experiment}_${stamp}_${dataset}.log" 2>&1 &
         pids+=("$!")
     done

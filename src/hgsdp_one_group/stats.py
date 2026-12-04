@@ -75,9 +75,10 @@ if __name__ == "__main__":
     parser.add_argument("--pairs", nargs="+", default=["full:wo_hgnn", "full:wo_mlp"],
                         help="model_a:model_b, config names")
     parser.add_argument("--datasets", nargs="+", default=list(config.DATASETS))
-    parser.add_argument("--out", default=str(config.OUTPUTS))
+    parser.add_argument("--group", choices=config.GROUPS, default="course")
+    parser.add_argument("--out", help="default: the output folder of the group")
     arguments = parser.parse_args()
-    out = Path(arguments.out)
+    out = Path(arguments.out) if arguments.out else config.output_dir(arguments.group)
 
     rows = []
     for dataset in arguments.datasets:

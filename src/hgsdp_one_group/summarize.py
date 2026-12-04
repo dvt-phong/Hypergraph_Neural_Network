@@ -93,9 +93,10 @@ def table2(runs):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Tables 1 and 2 from the run JSON files.")
-    parser.add_argument("--out", default=str(config.OUTPUTS))
+    parser.add_argument("--group", choices=config.GROUPS, default="course")
+    parser.add_argument("--out", help="default: the output folder of the group")
     arguments = parser.parse_args()
-    out = Path(arguments.out)
+    out = Path(arguments.out) if arguments.out else config.output_dir(arguments.group)
     runs = read_runs(out)
     write_table(out / "tables" / "table1_ablation.csv",
                 ("dataset", "config", "seeds", "auc", "precision", "recall", "f1", "best_epoch"), table1(runs))

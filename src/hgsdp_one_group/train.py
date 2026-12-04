@@ -1,6 +1,7 @@
-# Train HG-SDP (Course only) for one dataset, some configs and some seeds.
+# Train HG-SDP with one hyperedge group (Course or Object) for one dataset, some configs and seeds.
 #   python src/hgsdp_one_group/train.py --dataset xuetangx --config full wo_hgnn wo_mlp
 #   python src/hgsdp_one_group/train.py --dataset oulad --config full --seeds 1 --epochs 20   (quick test)
+#   python src/hgsdp_one_group/train.py --group object --dataset oulad --config full wo_mlp
 # Every run writes, overwriting an older run of the same dataset, config and seed:
 #   <out>/runs/<dataset>/<config>_seed<s>.json         settings and scores
 #   <out>/predictions/<dataset>/<config>_seed<s>.npz   test node ids, labels and probabilities
@@ -19,7 +20,7 @@ from sklearn.metrics import precision_recall_fscore_support, roc_auc_score
 from torch.nn import functional as F
 
 import config
-from data import CourseGraph, load
+from data import Hypergraph, load
 from model import HGSDP
 
 
@@ -68,10 +69,10 @@ def predict(model, x, graph, index):
     return probabilities.cpu().numpy()
 
 
-def run(dataset, config_name, seed, settings, device, out):
+def run(group, dataset, config_name, seed, settings, device, out):
     started = time.perf_counter()
     data = load(dataset, seed)
-    graph = CourseGraph(data["course_id"]).to(device)
+    graph = Hypergraph(group, data).to(device)
     set_seed(seed)
 
     x = torch.as_tensor(data["features"], device=device)
@@ -86,7 +87,8 @@ def run(dataset, config_name, seed, settings, device, out):
     optimizer = torch.optim.Adam(model.parameters(), lr=settings["learning_rate"],
                                  weight_decay=settings["weight_decay"])
     log("setup", f"{dataset} {config_name} seed {seed}: {graph.num_nodes:,} nodes, "
-                 f"{graph.num_edges} course hyperedges ({graph.num_courses} courses), "
+                 f"{graph.num_edges:,} {group} hyperedges, {graph.num_memberships:,} memberships, "
+                 f"{graph.num_isolated:,} nodes without hyperedge, "
                  f"train/val/test = {len(labels['train']):,}/{len(labels['validation']):,}/{len(labels['test']):,}")
 
     best = {"auc": -1.0, "epoch": 0, "state": None}
@@ -126,7 +128,7 @@ def run(dataset, config_name, seed, settings, device, out):
     np.savez_compressed(prediction_path, node=data["test_index"], y_true=labels["test"],
                         prob=probabilities)
 
-    result = {"dataset": dataset, "config": config_name, "seed": seed, "settings": settings,
+    result = {"group": group, "dataset": dataset, "config": config_name, "seed": seed, "settings": settings,
               "best_epoch": best["epoch"], "epochs_run": epoch,
               "val_auc": scores["validation"]["auc"]}
     for name in scores["test"]:
@@ -134,6 +136,7 @@ def run(dataset, config_name, seed, settings, device, out):
     result.update({"minutes": (time.perf_counter() - started) / 60, "device": str(device),
                    "git_commit": git_commit(), "features": data["path"],
                    "num_nodes": graph.num_nodes, "num_edges": graph.num_edges,
+                   "num_memberships": graph.num_memberships, "num_isolated": graph.num_isolated,
                    "num_train": len(labels["train"]), "num_validation": len(labels["validation"]),
                    "num_test": len(labels["test"]), "time": time.strftime("%Y-%m-%d %H:%M:%S")})
     result_path = out / "runs" / dataset / f"{config_name}_seed{seed}.json"
@@ -146,24 +149,26 @@ def run(dataset, config_name, seed, settings, device, out):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Train HG-SDP with the Course hyperedges only.")
+    parser = argparse.ArgumentParser(description="Train HG-SDP with one hyperedge group.")
+    parser.add_argument("--group", choices=config.GROUPS, default="course")
     parser.add_argument("--dataset", required=True, choices=list(config.DATASETS))
     parser.add_argument("--config", nargs="+", default=["full"], help=f"from {list(config.CONFIGS)}")
     parser.add_argument("--seeds", type=int, nargs="+", default=list(config.SEEDS))
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
-    parser.add_argument("--out", default=str(config.OUTPUTS))
+    parser.add_argument("--out", help="default: outputs/one_group (course), outputs/one_group_<group>")
     # Overrides, for quick tests only (they are written to the JSON).
     parser.add_argument("--epochs", type=int)
     parser.add_argument("--patience", type=int)
     arguments = parser.parse_args()
 
     device = resolve_device(arguments.device)
+    out = Path(arguments.out) if arguments.out else config.output_dir(arguments.group)
     for config_name in arguments.config:
         settings = config.settings_of(config_name)
         if arguments.epochs is not None:
             settings["epochs"] = arguments.epochs
         if arguments.patience is not None:
             settings["patience"] = arguments.patience
-        log("setup", f"device={device}, config={config_name}, settings={settings}")
+        log("setup", f"device={device}, group={arguments.group}, config={config_name}, settings={settings}")
         for seed in arguments.seeds:
-            run(arguments.dataset, config_name, seed, settings, device, Path(arguments.out))
+            run(arguments.group, arguments.dataset, config_name, seed, settings, device, out)
