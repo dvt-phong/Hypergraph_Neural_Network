@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Official run of every HG-SDP v2 experiment (KeHoach_ThucNghiem_HG-SDP.md) with one command. Activate the
-# environment first (your own script), then:
-#   bash scripts/run_hgsdp_v2_all.sh                 (python of the active environment, device auto)
+# Official run of every HG-SDP v2 experiment (KeHoach_ThucNghiem_HG-SDP.md) with one command. The script
+# activates the project virtual environment itself (source .venv/bin/activate) and runs .venv/bin/python:
+#   bash scripts/run_hgsdp_v2_all.sh                 (.venv of the repository, device auto)
+#   VENV=/path/to/venv bash scripts/run_hgsdp_v2_all.sh
 #   DEVICE=cuda bash scripts/run_hgsdp_v2_all.sh
 #   SKIP_SMOKE=1 bash scripts/run_hgsdp_v2_all.sh    (smoke test already done)
 # The run is detached from the terminal (setsid + nohup): it goes on after the SSH session is closed.
@@ -21,7 +22,16 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOGS="$ROOT/outputs/hgsdp_v2/logs"
 export DEVICE="${DEVICE:-auto}"
-export PYTHON="${PYTHON:-$(command -v python || command -v python3)}"   # python of the active environment
+VENV="${VENV:-$ROOT/.venv}"
+if [[ ! -f "$VENV/bin/activate" ]]; then
+    echo "no virtual environment at $VENV (expected $VENV/bin/activate); set VENV=..." >&2
+    exit 1
+fi
+set +u                                       # activate may read unset variables
+# shellcheck disable=SC1091
+source "$VENV/bin/activate"
+set -u
+export PYTHON="$VENV/bin/python"             # never the python of conda base, whatever PATH says
 
 # Relaunch detached: own session (setsid, no controlling terminal, so no SIGHUP when SSH closes), nohup,
 # stdin from /dev/null. The pid (= process group id) is kept in logs/ALL.pid.
@@ -46,7 +56,11 @@ step() {
 }
 
 step "0. checks"
-echo "conda env ${CONDA_DEFAULT_ENV:-none}, python $PYTHON, device $DEVICE"
+echo "venv ${VIRTUAL_ENV:-none}, python $PYTHON, device $DEVICE"
+if [[ "$("$PYTHON" -c 'import sys; print(sys.prefix)')" != "$(cd "$VENV" && pwd)" ]]; then
+    echo "$PYTHON does not run inside $VENV" >&2
+    exit 1
+fi
 "$PYTHON" -c "import torch, sklearn, scipy, numpy; print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), \
 '| sklearn', sklearn.__version__, '| scipy', scipy.__version__, '| numpy', numpy.__version__)"
 if [[ -n "$(git -C "$ROOT" status --porcelain -- src scripts)" ]]; then

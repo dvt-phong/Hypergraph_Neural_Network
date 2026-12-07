@@ -18,6 +18,7 @@ import os
 import platform
 import random
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -63,8 +64,8 @@ def git_commit():
 
 
 def environment():
-    return {"conda_env": os.environ.get("CONDA_DEFAULT_ENV", ""), "python": platform.python_version(),
-            "torch": torch.__version__}
+    return {"venv": os.environ.get("VIRTUAL_ENV", ""), "conda_env": os.environ.get("CONDA_DEFAULT_ENV", ""),
+            "executable": sys.executable, "python": platform.python_version(), "torch": torch.__version__}
 
 
 def predict(model, inputs, index):

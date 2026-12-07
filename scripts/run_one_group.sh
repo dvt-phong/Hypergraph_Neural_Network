@@ -213,7 +213,7 @@ v2_models() {
 }
 
 v2_environment() {
-    echo "commit $(git -C "$ROOT" rev-parse --short HEAD), conda env ${CONDA_DEFAULT_ENV:-none}, python $PYTHON, device $DEVICE"
+    echo "commit $(git -C "$ROOT" rev-parse --short HEAD), venv ${VIRTUAL_ENV:-none}, conda env ${CONDA_DEFAULT_ENV:-none}, python $PYTHON, device $DEVICE"
     "$PYTHON" -c "import platform, torch; print('python', platform.python_version(), 'torch', torch.__version__, 'cuda', torch.cuda.is_available())"
 }
 
