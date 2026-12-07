@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Every HG-SDP v2 experiment (KeHoach_ThucNghiem_HG-SDP.md) with one command, in the background:
-#   bash scripts/run_hgsdp_v2_all.sh                 (conda env graph24, device auto)
-#   CONDA_ENV=other DEVICE=cuda bash scripts/run_hgsdp_v2_all.sh
+# Official run of every HG-SDP v2 experiment (KeHoach_ThucNghiem_HG-SDP.md) with one command. Activate the
+# environment first (your own script), then:
+#   bash scripts/run_hgsdp_v2_all.sh                 (python of the active environment, device auto)
+#   DEVICE=cuda bash scripts/run_hgsdp_v2_all.sh
 #   SKIP_SMOKE=1 bash scripts/run_hgsdp_v2_all.sh    (smoke test already done)
+# The run is detached from the terminal (setsid + nohup): it goes on after the SSH session is closed.
 # Steps, stopping at the first failure:
 #   0. checks: clean commit of src/ and scripts/, python, torch, sklearn, scipy, data files
 #   1. diagnostics of the learner-node framework       -> outputs/hgsdp_v2/tables/diag_enc.csv
@@ -10,22 +12,32 @@
 #   3. batches 1 -> 4 (330 runs): V2_1, V2_2, V2_3, V2_4  -> outputs/hgsdp_v2/{runs,predictions,tables}
 # Everything is written to outputs/hgsdp_v2/logs/ALL_<stamp>.log (the batch logs sit next to it).
 # Follow it with:  tail -f outputs/hgsdp_v2/logs/ALL_*.log
-# Stop it with:    pkill -f run_hgsdp_v2_all.sh; pkill -f run_one_group.sh; pkill -f "hgsdp_(v2|one_group)/train.py"
+# Runs done:       find outputs/hgsdp_v2 -path '*runs*' -name '*_seed*.json' | wc -l     (of 330)
+# Is it running:   ps -o pid,etime,cmd -g "$(cat outputs/hgsdp_v2/logs/ALL.pid)"
+# Stop it:         kill -- -"$(cat outputs/hgsdp_v2/logs/ALL.pid)"      (the whole process group)
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOGS="$ROOT/outputs/hgsdp_v2/logs"
-CONDA_ENV="${CONDA_ENV:-graph24}"
 export DEVICE="${DEVICE:-auto}"
+export PYTHON="${PYTHON:-$(command -v python || command -v python3)}"   # python of the active environment
 
-# Relaunch in the background (nohup), so closing the terminal does not stop the runs.
+# Relaunch detached: own session (setsid, no controlling terminal, so no SIGHUP when SSH closes), nohup,
+# stdin from /dev/null. The pid (= process group id) is kept in logs/ALL.pid.
 if [[ "${HGSDP_V2_BACKGROUND:-}" != 1 ]]; then
     mkdir -p "$LOGS"
+    if [[ -f "$LOGS/ALL.pid" ]] && kill -0 "$(cat "$LOGS/ALL.pid")" 2> /dev/null; then
+        echo "a run is already going on (pid $(cat "$LOGS/ALL.pid")); stop it first or wait" >&2
+        exit 1
+    fi
     LOG="$LOGS/ALL_$(date +%d-%m-%Y_%H-%M).log"
-    HGSDP_V2_BACKGROUND=1 nohup bash "${BASH_SOURCE[0]}" "$@" > "$LOG" 2>&1 &
-    echo "started in the background (pid $!), log: $LOG"
-    echo "follow it with: tail -f $LOG"
+    HGSDP_V2_BACKGROUND=1 setsid nohup bash "${BASH_SOURCE[0]}" "$@" > "$LOG" 2>&1 < /dev/null &
+    echo "$!" > "$LOGS/ALL.pid"
+    echo "started, detached from this terminal (pid $!), python $PYTHON"
+    echo "log:    tail -f $LOG"
+    echo "done:   find outputs/hgsdp_v2 -path '*runs*' -name '*_seed*.json' | wc -l     (of 330)"
+    echo "stop:   kill -- -$!"
     exit 0
 fi
 
@@ -34,12 +46,6 @@ step() {
 }
 
 step "0. checks"
-if command -v conda > /dev/null && [[ "${CONDA_DEFAULT_ENV:-}" != "$CONDA_ENV" ]]; then
-    # shellcheck disable=SC1091
-    source "$(conda info --base)/etc/profile.d/conda.sh"
-    conda activate "$CONDA_ENV"
-fi
-export PYTHON="${PYTHON:-$(command -v python || command -v python3)}"
 echo "conda env ${CONDA_DEFAULT_ENV:-none}, python $PYTHON, device $DEVICE"
 "$PYTHON" -c "import torch, sklearn, scipy, numpy; print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), \
 '| sklearn', sklearn.__version__, '| scipy', scipy.__version__, '| numpy', numpy.__version__)"
@@ -72,3 +78,4 @@ done
 
 step "done: tables in outputs/hgsdp_v2/tables"
 ls -l "$ROOT/outputs/hgsdp_v2/tables"
+rm -f "$LOGS/ALL.pid"
