@@ -34,7 +34,8 @@ set -u
 export PYTHON="$VENV/bin/python"             # never the python of conda base, whatever PATH says
 
 # Relaunch detached: own session (setsid, no controlling terminal, so no SIGHUP when SSH closes), nohup,
-# stdin from /dev/null. The pid (= process group id) is kept in logs/ALL.pid.
+# stdin from /dev/null. The detached run writes its own process group id to logs/ALL.pid ($! is not used:
+# setsid may fork, and then $! is a process that has already exited).
 if [[ "${HGSDP_V2_BACKGROUND:-}" != 1 ]]; then
     mkdir -p "$LOGS"
     if [[ -f "$LOGS/ALL.pid" ]] && kill -0 "$(cat "$LOGS/ALL.pid")" 2> /dev/null; then
@@ -42,14 +43,22 @@ if [[ "${HGSDP_V2_BACKGROUND:-}" != 1 ]]; then
         exit 1
     fi
     LOG="$LOGS/ALL_$(date +%d-%m-%Y_%H-%M).log"
+    rm -f "$LOGS/ALL.pid"
     HGSDP_V2_BACKGROUND=1 setsid nohup bash "${BASH_SOURCE[0]}" "$@" > "$LOG" 2>&1 < /dev/null &
-    echo "$!" > "$LOGS/ALL.pid"
-    echo "started, detached from this terminal (pid $!), python $PYTHON"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [[ -s "$LOGS/ALL.pid" ]] && break
+        sleep 1
+    done
+    echo "started, detached from this terminal (process group $(cat "$LOGS/ALL.pid" 2> /dev/null || echo ?)), python $PYTHON"
     echo "log:    tail -f $LOG"
     echo "done:   find outputs/hgsdp_v2 -path '*runs*' -name '*_seed*.json' | wc -l     (of 330)"
-    echo "stop:   kill -- -$!"
+    echo "stop:   kill -- -\"\$(cat outputs/hgsdp_v2/logs/ALL.pid)\""
     exit 0
 fi
+
+# Detached run: keep its process group id (= its session id after setsid) for "kill -- -<id>"; remove it at exit.
+ps -o pgid= -p $$ | tr -d ' ' > "$LOGS/ALL.pid"
+trap 'rm -f "$LOGS/ALL.pid"' EXIT
 
 step() {
     echo; echo "[$(date '+%d-%m-%Y %H:%M:%S')] ===== $*"
@@ -92,4 +101,3 @@ done
 
 step "done: tables in outputs/hgsdp_v2/tables"
 ls -l "$ROOT/outputs/hgsdp_v2/tables"
-rm -f "$LOGS/ALL.pid"
