@@ -31,7 +31,16 @@ set +u                                       # activate may read unset variables
 # shellcheck disable=SC1091
 source "$VENV/bin/activate"
 set -u
-export PYTHON="$VENV/bin/python"             # never the python of conda base, whatever PATH says
+# the interpreter of the venv (bin/python, else bin/python3, else bin/python3.*), never the python of conda base
+PYTHON=""
+for CANDIDATE in "$VENV/bin/python" "$VENV/bin/python3" "$VENV"/bin/python3.*; do
+    if [[ -x "$CANDIDATE" && "$CANDIDATE" != *-config ]]; then PYTHON="$CANDIDATE"; break; fi
+done
+if [[ -z "$PYTHON" ]]; then
+    echo "no python in $VENV/bin:" >&2; ls -l "$VENV/bin" >&2
+    exit 1
+fi
+export PYTHON
 
 # Relaunch detached: own session (setsid, no controlling terminal, so no SIGHUP when SSH closes), nohup,
 # stdin from /dev/null. The detached run writes its own process group id to logs/ALL.pid ($! is not used:
@@ -67,7 +76,8 @@ step() {
 
 step "0. checks"
 echo "venv ${VIRTUAL_ENV:-none}, python $PYTHON, device $DEVICE"
-if [[ "$("$PYTHON" -c 'import sys; print(sys.prefix)')" != "$(cd "$VENV" && pwd)" ]]; then
+# compare real paths (/home/... may be a link to /data/...)
+if [[ "$("$PYTHON" -c 'import os, sys; print(os.path.realpath(sys.prefix))')" != "$(cd "$VENV" && pwd -P)" ]]; then
     echo "$PYTHON does not run inside $VENV" >&2
     exit 1
 fi
