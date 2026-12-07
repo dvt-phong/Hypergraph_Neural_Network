@@ -1,7 +1,8 @@
 # Settings of the HG-SDP v2 experiments (KeHoach_ThucNghiem_HG-SDP.md): models M1–M5 and baselines C1–C3.
 # Course hyperedges only, W = I, no self-loop. Data, split and hypergraph come from src/hgsdp_one_group,
 # imported unchanged (this folder never edits it). M0 is the config "full" of src/hgsdp_one_group, rerun with
-# its own train.py into the same output folder.
+# its own train.py into the same output folder (M0v2: the same model trained by this folder's train.py, used
+# only on the learner split of batch 4, which the old train.py does not have).
 
 import sys
 from pathlib import Path
@@ -14,14 +15,24 @@ if str(ONE_GROUP) not in sys.path:
 import config as one_group_config        # noqa: E402  (src/hgsdp_one_group/config.py)
 
 OUTPUTS = ROOT / "outputs" / "hgsdp_v2"
+LEARNER_SPLIT = "learner_split"          # batch 4: <OUTPUTS>/learner_split/{runs,predictions}
 DATASETS = one_group_config.DATASETS     # XuetangX x59, OULAD x55 (log + z-score on the train rows)
 SEEDS = one_group_config.SEEDS           # 1, 11, 111, 1111, 11111
+XUETANGX_COURSE_INFO = ROOT / "data" / "raw" / "xuetangx" / "course_info.csv"   # course start dates
 
 DEFAULT = {
     "hidden_dim": 128,
     "dropout": 0.3,
     "mlp_layers": 2,          # MLP of C1–C3 (as the MLP branch of M0)
     "course_embedding": 16,   # C1: dimension of the learned course-id embedding
+    "attention_dim": 64,      # d of the attention (M2, M4, M5)
+    "prototypes": 4,          # K, prototypes per course (M2, M4)
+    "cl_lambda": 0.0,         # λ of SupCon (0 = no contrastive loss)
+    "cl_tau": 0.1,            # τ of SupCon
+    "cl_projection": 64,      # projection head g: Linear(· -> 64) + L2 norm
+    "cl_courses": 32,         # SupCon batch: courses per batch (OULAD: all 22) ...
+    "cl_per_course": 64,      # ... and train enrollments per course, half of each label when possible
+    "causal": False,          # M5: learner context only from courses that start before or with this one
     "learning_rate": 1e-3,
     "weight_decay": 1e-5,
     "epochs": 1000,
@@ -29,13 +40,25 @@ DEFAULT = {
     "clip_norm": 5.0,
     "threshold": 0.5,
 }
+CL = {"cl_lambda": 0.1}
 
-# Model name -> what differs from DEFAULT. Batch 1: M1, C1, C2, M5_base.
+# Model name -> what differs from DEFAULT.
 MODELS = {
+    # batch 1
     "M1": {"model": "m1"},                # HGNN 1 layer on Course, no MLP: expected degenerate
     "C1": {"model": "c1"},                # MLP on [x ‖ emb(course)]
     "C2": {"model": "c2"},                # MLP on [x ‖ mean x of the course]
     "M5_base": {"model": "m5_base"},      # learner nodes, Course hyperedges, one logit per (learner, course)
+    # batch 2
+    "M2": {"model": "m2"},                # M1 with receiver-side prototype attention
+    "M3": dict(CL, model="m1"),           # M1 + SupCon
+    "M4": dict(CL, model="m2"),           # M2 + SupCon
+    "M5": dict(CL, model="m5"),           # M5_base + attention over the learner's other courses + SupCon
+    "C3": {"model": "c3"},                # MLP on [x ‖ mean x of the course ‖ mean x of the other courses ‖ flag]
+    # batch 4
+    "M5_base_causal": {"model": "m5_base", "causal": True},
+    "M5_causal": dict(CL, model="m5", causal=True),
+    "M0v2": {"model": "m0"},              # M0 (hgsdp_one_group, config full) trained here: learner split only
 }
 
 # M0 is run by src/hgsdp_one_group/train.py, its files are named after its config.
@@ -50,3 +73,42 @@ def settings_of(model):
     if model not in MODELS:
         raise SystemExit(f"unknown model {model}; choose from {list(MODELS)}")
     return dict(DEFAULT, **MODELS[model])
+
+
+# Batch 3, sensitivity, one hyperparameter at a time: (model, hyperparameter) -> values; the default value is
+# the model itself, every other value is the model "<model>_<short><value>".
+SENSITIVITY = {
+    ("M2", "prototypes"): (1, 2, 4, 8),
+    ("M4", "prototypes"): (1, 2, 4, 8),
+    ("M4", "cl_lambda"): (0.05, 0.1, 0.2, 0.5),
+    ("M4", "cl_tau"): (0.07, 0.1, 0.5),
+    ("M5", "cl_lambda"): (0.05, 0.1, 0.2, 0.5),
+    ("M5", "cl_tau"): (0.07, 0.1, 0.5),
+}
+SHORT = {"prototypes": "K", "cl_lambda": "lam", "cl_tau": "tau"}
+
+
+def sensitivity_model(model, name, value):
+    base = settings_of(model)
+    if base[name] == value:
+        return model
+    return f"{model}_{SHORT[name]}{value}"
+
+
+for (_model, _name), _values in SENSITIVITY.items():
+    for _value in _values:
+        _variant = f"{_model}_{SHORT[_name]}{_value}"
+        if dict(DEFAULT, **MODELS[_model])[_name] != _value:
+            MODELS[_variant] = dict(MODELS[_model], **{_name: _value})
+
+BATCH_1 = ("M1", "C1", "C2", "M5_base")
+BATCH_2 = ("M2", "M3", "M4", "M5", "C3")
+BATCH_3 = tuple(sorted({sensitivity_model(m, n, v) for (m, n), vs in SENSITIVITY.items() for v in vs}
+                       - set(BATCH_2)))
+BATCH_4_CAUSAL = ("M5_base_causal", "M5_causal")                 # enrollment split, as the other batches
+BATCH_4_LEARNER = ("M0v2", "C2", "M4", "M5_base", "M5")          # learner split (StratifiedGroupKFold)
+
+
+# Model lists for scripts/run_one_group.sh, e.g. python src/hgsdp_v2/settings.py BATCH_3
+if __name__ == "__main__":
+    print(" ".join(globals()[sys.argv[1]]))

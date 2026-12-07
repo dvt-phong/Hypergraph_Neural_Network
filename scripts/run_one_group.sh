@@ -43,12 +43,17 @@
 # (GROUP is ignored); the steps above are unchanged:
 #   bash scripts/run_one_group.sh v2diag    diagnostics of the learner-node framework -> tables/diag_enc.csv
 #   bash scripts/run_one_group.sh v2smoke [models]
-#                                           quick test on OULAD, seed 1, 20 epochs (default M1 C1 C2 M5_base),
-#                                           results in /tmp/hgsdp_v2_smoke
-#   nohup bash scripts/run_one_group.sh V2_1 > /dev/null 2>&1 &
-#                                           batch 1: M0 (rerun with hgsdp_one_group/train.py, config full),
-#                                           M1, C1, C2, M5_base × 2 datasets × 5 seeds (50 runs); needs a clean commit
-#   bash scripts/run_one_group.sh v2tables  tables/main.csv and tables/significance.csv again
+#                                           quick test of every model (OULAD seed 1, 20 epochs; learner split;
+#                                           XuetangX 2 epochs for memory), results in /tmp/hgsdp_v2_smoke
+#   nohup bash scripts/run_one_group.sh V2_ALL > /dev/null 2>&1 &
+#                                           batches 1 -> 4 one after the other (330 runs), stops at the first failure
+#   or one batch at a time (5 seeds, both datasets; every batch needs a clean commit):
+#     V2_1  M0 (rerun with hgsdp_one_group/train.py, config full), M1, C1, C2, M5_base     (50 runs)
+#     V2_2  M2, M3, M4, M5 (attention + SupCon), C3                                       (50 runs)
+#     V2_3  sensitivity: K 1/2/8 (M2, M4); λ .05/.2/.5 and τ .07/.5 (M4, M5)             (160 runs)
+#     V2_4  M5_base_causal, M5_causal; learner split: M0v2, C2, M4, M5_base, M5            (70 runs)
+#   bash scripts/run_one_group.sh v2tables  tables/main.csv, significance.csv, sensitivity.csv, robustness.csv
+#   logs: outputs/hgsdp_v2/logs/<batch>_<stamp>_{driver,xuetangx,oulad}.log
 
 set -euo pipefail
 
@@ -199,28 +204,52 @@ print(sys.argv[1], f'{len(v)} seeds, test AUC {s.mean(v):.4f} ± {s.stdev(v):.4f
 # ---- HG-SDP v2 (src/hgsdp_v2) ----
 V2_CODE="$ROOT/src/hgsdp_v2"
 V2_OUT="$ROOT/outputs/hgsdp_v2"
-V2_MODELS_1="M1 C1 C2 M5_base"
+V2_SMOKE="/tmp/hgsdp_v2_smoke"
+V2_FILTER="\[(setup|check|test)\]|Error|Traceback|check M5|unknown model"
+
+# Model list of a batch, from src/hgsdp_v2/settings.py (BATCH_1, BATCH_2, BATCH_3, BATCH_4_CAUSAL, BATCH_4_LEARNER).
+v2_models() {
+    "$PYTHON" "$V2_CODE/settings.py" "$1"
+}
 
 v2_environment() {
     echo "commit $(git -C "$ROOT" rev-parse --short HEAD), conda env ${CONDA_DEFAULT_ENV:-none}, python $PYTHON, device $DEVICE"
     "$PYTHON" -c "import platform, torch; print('python', platform.python_version(), 'torch', torch.__version__, 'cuda', torch.cuda.is_available())"
 }
 
+# Quick test, results in /tmp/hgsdp_v2_smoke (never in outputs/). With models: only these, OULAD, seed 1, 20 epochs.
+# Without: (1) OULAD, seed 1, 20 epochs: batches 1, 2 and the causal models of batch 4; (2) OULAD, learner split:
+# M0v2 and M5; (3) XuetangX, 2 epochs: M2, M4, M5, M5_causal (memory and time on the large dataset).
 v2smoke() {
-    local models="${*:-$V2_MODELS_1}"
     v2_environment
+    rm -rf "$V2_SMOKE"
+    local models="$*"
+    if [[ -z "$models" ]]; then
+        models="$(v2_models BATCH_1) $(v2_models BATCH_2) $(v2_models BATCH_4_CAUSAL)"
+    fi
     # shellcheck disable=SC2086
-    "$PYTHON" "$V2_CODE/train.py" --dataset oulad --model $models --seeds 1 --epochs 20 --device "$DEVICE" \
-        --out /tmp/hgsdp_v2_smoke 2>&1 | grep -E "\[(setup|check|test)\]|Error|Traceback" | grep -v "settings="
+    "$PYTHON" "$V2_CODE/train.py" --dataset oulad --model $models --seeds 1 --epochs 20 --device "$DEVICE"         --out "$V2_SMOKE" 2>&1 | grep -E "$V2_FILTER" | grep -v "settings="
+    if [[ $# -eq 0 ]]; then
+        "$PYTHON" "$V2_CODE/train.py" --dataset oulad --model M0v2 M5 --seeds 1 --epochs 20 --split learner             --device "$DEVICE" --out "$V2_SMOKE/learner_split" 2>&1 | grep -E "$V2_FILTER" | grep -v "settings="
+        "$PYTHON" "$V2_CODE/train.py" --dataset xuetangx --model M2 M4 M5 M5_causal --seeds 1 --epochs 2             --device "$DEVICE" --out "$V2_SMOKE" 2>&1 | grep -E "$V2_FILTER" | grep -v "settings="
+        if command -v nvidia-smi > /dev/null; then
+            nvidia-smi --query-gpu=index,memory.used,memory.total --format=csv
+        fi
+    fi
+    echo; echo "== smoke tables (seed 1 only; XuetangX rows are 2 epochs)"
+    "$PYTHON" "$V2_CODE/summarize.py" --out "$V2_SMOKE" --all-models
 }
 
 v2tables() {
     "$PYTHON" "$V2_CODE/summarize.py" --out "$V2_OUT"
 }
 
-# One batch: per dataset (side by side) M0 with the unchanged hgsdp_one_group/train.py, then the v2 models.
+# v2batch NAME "models" [with_m0] [split]: XuetangX and OULAD side by side, the models one after the other,
+# 5 seeds. with_m0 = yes: M0 first, with the unchanged hgsdp_one_group/train.py (config full).
+# split = learner: every enrollment of a learner in the same split, results in outputs/hgsdp_v2/learner_split.
 v2batch() {
-    local batch="$1" models="$2" stamp driver
+    local batch="$1" models="$2" with_m0="${3:-no}" split="${4:-enrollment}" stamp driver out="$V2_OUT"
+    if [[ "$split" == learner ]]; then out="$V2_OUT/learner_split"; fi
     if [[ -n "$(git -C "$ROOT" status --porcelain -- src scripts)" ]]; then
         echo "uncommitted changes in src/ or scripts/: commit first, one commit per batch" >&2
         exit 1
@@ -228,13 +257,15 @@ v2batch() {
     stamp="$(date +%d-%m-%Y_%H-%M)"
     mkdir -p "$V2_OUT/logs"
     driver="$V2_OUT/logs/${batch}_${stamp}_driver.log"
-    { echo "[$(date +%T)] batch $batch: M0 $models"; v2_environment; } | tee -a "$driver"
+    { echo "[$(date +%T)] batch $batch ($split split): $([[ $with_m0 == yes ]] && echo "M0 ")$models"
+      v2_environment; } | tee -a "$driver"
     local pids=() dataset
     for dataset in $DATASETS; do
         # shellcheck disable=SC2086
-        { "$PYTHON" "$CODE/train.py" --group course --dataset "$dataset" --config full --device "$DEVICE" \
-              --out "$V2_OUT" \
-          && "$PYTHON" "$V2_CODE/train.py" --dataset "$dataset" --model $models --device "$DEVICE" --out "$V2_OUT"
+        { if [[ "$with_m0" == yes ]]; then
+              "$PYTHON" "$CODE/train.py" --group course --dataset "$dataset" --config full --device "$DEVICE"                   --out "$V2_OUT" || exit 1
+          fi
+          "$PYTHON" "$V2_CODE/train.py" --dataset "$dataset" --model $models --split "$split" --device "$DEVICE"               --out "$out"
         } > "$V2_OUT/logs/${batch}_${stamp}_${dataset}.log" 2>&1 &
         pids+=("$!")
     done
@@ -247,14 +278,26 @@ v2batch() {
         exit 1
     fi
     v2tables >> "$driver" 2>&1
-    echo "[$(date +%T)] done, tables in $V2_OUT/tables" | tee -a "$driver"
+    echo "[$(date +%T)] batch $batch done, tables in $V2_OUT/tables" | tee -a "$driver"
+}
+
+v2batch1() { v2batch V2_1 "$(v2_models BATCH_1)" yes; }
+v2batch2() { v2batch V2_2 "$(v2_models BATCH_2)"; }
+v2batch3() { v2batch V2_3 "$(v2_models BATCH_3)"; }
+v2batch4() {
+    v2batch V2_4_causal "$(v2_models BATCH_4_CAUSAL)"
+    v2batch V2_4_learner "$(v2_models BATCH_4_LEARNER)" no learner
 }
 
 COMMAND="${1:-}"
 case "$COMMAND" in
     v2diag) "$PYTHON" "$V2_CODE/diag_enc.py" ;;
     v2smoke) v2smoke "${@:2}" ;;
-    V2_1) v2batch V2_1 "$V2_MODELS_1" ;;
+    V2_1) v2batch1 ;;
+    V2_2) v2batch2 ;;
+    V2_3) v2batch3 ;;
+    V2_4) v2batch4 ;;
+    V2_ALL) v2batch1; v2batch2; v2batch3; v2batch4 ;;
     v2tables) v2tables ;;
     smoke) smoke ;;
     b3course) b3course ;;
@@ -265,7 +308,7 @@ case "$COMMAND" in
             CONFIGS_OF="CONFIGS_$COMMAND"
             experiment "$COMMAND" "${!CONFIGS_OF}"
         else
-            echo "usage: bash scripts/run_one_group.sh smoke|b3course|status|tables|${EXPERIMENTS// /|}|v2diag|v2smoke|V2_1|v2tables" >&2
+            echo "usage: bash scripts/run_one_group.sh smoke|b3course|status|tables|${EXPERIMENTS// /|}|v2diag|v2smoke|V2_1|V2_2|V2_3|V2_4|V2_ALL|v2tables" >&2
             exit 1
         fi
         ;;
