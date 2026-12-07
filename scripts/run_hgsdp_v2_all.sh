@@ -57,7 +57,8 @@ if [[ "${HGSDP_V2_BACKGROUND:-}" != 1 ]]; then
 fi
 
 # Detached run: keep its process group id (= its session id after setsid) for "kill -- -<id>"; remove it at exit.
-ps -o pgid= -p $$ | tr -d ' ' > "$LOGS/ALL.pid"
+# field 5 of /proc/<pid>/stat is the process group id (no need for ps, which minimal containers lack)
+awk '{print $5}' "/proc/$$/stat" > "$LOGS/ALL.pid"
 trap 'rm -f "$LOGS/ALL.pid"' EXIT
 
 step() {
