@@ -38,6 +38,17 @@
 #   GROUP=object nohup bash scripts/run_one_group.sh A > /dev/null 2>&1 &
 # Results: outputs/one_group (Course), outputs/one_group_object, outputs/one_group_user: runs, predictions, tables,
 # logs/<A|B>_<stamp>_*.log
+#
+# HG-SDP v2 (src/hgsdp_v2, KeHoach_ThucNghiem_HG-SDP.md), Course only, results always in outputs/hgsdp_v2
+# (GROUP is ignored); the steps above are unchanged:
+#   bash scripts/run_one_group.sh v2diag    diagnostics of the learner-node framework -> tables/diag_enc.csv
+#   bash scripts/run_one_group.sh v2smoke [models]
+#                                           quick test on OULAD, seed 1, 20 epochs (default M1 C1 C2 M5_base),
+#                                           results in /tmp/hgsdp_v2_smoke
+#   nohup bash scripts/run_one_group.sh V2_1 > /dev/null 2>&1 &
+#                                           batch 1: M0 (rerun with hgsdp_one_group/train.py, config full),
+#                                           M1, C1, C2, M5_base × 2 datasets × 5 seeds (50 runs); needs a clean commit
+#   bash scripts/run_one_group.sh v2tables  tables/main.csv and tables/significance.csv again
 
 set -euo pipefail
 
@@ -185,8 +196,66 @@ print(sys.argv[1], f'{len(v)} seeds, test AUC {s.mean(v):.4f} ± {s.stdev(v):.4f
     done
 }
 
+# ---- HG-SDP v2 (src/hgsdp_v2) ----
+V2_CODE="$ROOT/src/hgsdp_v2"
+V2_OUT="$ROOT/outputs/hgsdp_v2"
+V2_MODELS_1="M1 C1 C2 M5_base"
+
+v2_environment() {
+    echo "commit $(git -C "$ROOT" rev-parse --short HEAD), conda env ${CONDA_DEFAULT_ENV:-none}, python $PYTHON, device $DEVICE"
+    "$PYTHON" -c "import platform, torch; print('python', platform.python_version(), 'torch', torch.__version__, 'cuda', torch.cuda.is_available())"
+}
+
+v2smoke() {
+    local models="${*:-$V2_MODELS_1}"
+    v2_environment
+    # shellcheck disable=SC2086
+    "$PYTHON" "$V2_CODE/train.py" --dataset oulad --model $models --seeds 1 --epochs 20 --device "$DEVICE" \
+        --out /tmp/hgsdp_v2_smoke 2>&1 | grep -E "\[(setup|check|test)\]|Error|Traceback" | grep -v "settings="
+}
+
+v2tables() {
+    "$PYTHON" "$V2_CODE/summarize.py" --out "$V2_OUT"
+}
+
+# One batch: per dataset (side by side) M0 with the unchanged hgsdp_one_group/train.py, then the v2 models.
+v2batch() {
+    local batch="$1" models="$2" stamp driver
+    if [[ -n "$(git -C "$ROOT" status --porcelain -- src scripts)" ]]; then
+        echo "uncommitted changes in src/ or scripts/: commit first, one commit per batch" >&2
+        exit 1
+    fi
+    stamp="$(date +%d-%m-%Y_%H-%M)"
+    mkdir -p "$V2_OUT/logs"
+    driver="$V2_OUT/logs/${batch}_${stamp}_driver.log"
+    { echo "[$(date +%T)] batch $batch: M0 $models"; v2_environment; } | tee -a "$driver"
+    local pids=() dataset
+    for dataset in $DATASETS; do
+        # shellcheck disable=SC2086
+        { "$PYTHON" "$CODE/train.py" --group course --dataset "$dataset" --config full --device "$DEVICE" \
+              --out "$V2_OUT" \
+          && "$PYTHON" "$V2_CODE/train.py" --dataset "$dataset" --model $models --device "$DEVICE" --out "$V2_OUT"
+        } > "$V2_OUT/logs/${batch}_${stamp}_${dataset}.log" 2>&1 &
+        pids+=("$!")
+    done
+    local failed=0 pid
+    for pid in "${pids[@]}"; do
+        wait "$pid" || failed=1
+    done
+    if [[ $failed -ne 0 ]]; then
+        echo "[$(date +%T)] a run failed, see $V2_OUT/logs/${batch}_${stamp}_*.log" | tee -a "$driver"
+        exit 1
+    fi
+    v2tables >> "$driver" 2>&1
+    echo "[$(date +%T)] done, tables in $V2_OUT/tables" | tee -a "$driver"
+}
+
 COMMAND="${1:-}"
 case "$COMMAND" in
+    v2diag) "$PYTHON" "$V2_CODE/diag_enc.py" ;;
+    v2smoke) v2smoke "${@:2}" ;;
+    V2_1) v2batch V2_1 "$V2_MODELS_1" ;;
+    v2tables) v2tables ;;
     smoke) smoke ;;
     b3course) b3course ;;
     status) status ;;
@@ -196,7 +265,7 @@ case "$COMMAND" in
             CONFIGS_OF="CONFIGS_$COMMAND"
             experiment "$COMMAND" "${!CONFIGS_OF}"
         else
-            echo "usage: bash scripts/run_one_group.sh smoke|b3course|status|tables|${EXPERIMENTS// /|}" >&2
+            echo "usage: bash scripts/run_one_group.sh smoke|b3course|status|tables|${EXPERIMENTS// /|}|v2diag|v2smoke|V2_1|v2tables" >&2
             exit 1
         fi
         ;;
