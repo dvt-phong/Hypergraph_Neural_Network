@@ -24,7 +24,7 @@ from sklearn.metrics import precision_recall_curve, precision_recall_fscore_supp
 ROOT = Path(__file__).resolve().parents[1]
 # XGBoost_course (B2) and XGBoost_group (B3): XGBoost.py --with-course / --group-stats.
 # *_orig: the full baselines with every input of the authors (VARIANT=orig of the run scripts, XuetangX)
-MODELS = ("LR", "SVM", "XGBoost", "XGBoost_course", "XGBoost_group", "CFIN", "CA-TFHN", "MST-GCN", "CFIN_orig", "CA-TFHN_orig", "MST-GCN_orig")
+MODELS = ("KNN", "DT", "AdaBoost", "LR", "SVM", "GBDT", "XGBoost", "LSTM", "GRU", "CNN", "CNN-RNN", "XGBoost_course", "XGBoost_group", "CFIN", "CA-TFHN", "MST-GCN", "CFIN_orig", "CA-TFHN_orig", "MST-GCN_orig")
 SEEDS = (1, 11, 111, 1111, 11111)
 METRICS = ("auc", "precision", "recall", "f1")
 
