@@ -143,27 +143,87 @@ class C2(nn.Module):
         return self.classifier(self.mlp(z)).squeeze(-1)
 
 
+# Mean of values [N, d] over the learner's other enrollments, and alone [N, 1] (no other enrollment): the mean
+# is 0 there. causal: only the other enrollments whose course starts before or with this one (pair list).
+def other_courses_mean(values, inputs, causal):
+    n = len(values)
+    if causal:
+        target, source = inputs["pair_target"], inputs["pair_source"]
+        sums = torch.zeros_like(values).index_add_(0, target, values[source])
+        count = torch.zeros(n, device=values.device).index_add_(0, target, torch.ones_like(target, dtype=values.dtype))
+    else:
+        user = inputs["user"]
+        user_sum = torch.zeros(inputs["num_users"], values.shape[1], device=values.device).index_add_(0, user, values)
+        count = torch.zeros(inputs["num_users"], device=values.device).index_add_(0, user, torch.ones_like(values[:, 0]))[user] - 1
+        sums = user_sum[user] - values
+    alone = (count == 0).unsqueeze(1)
+    mean = sums / count.clamp(min=1).unsqueeze(1)
+    return torch.where(alone, torch.zeros_like(mean), mean), alone
+
+
 # C3: MLP on [x ‖ mean x of the course ‖ mean x of the learner's other courses ‖ flag] -> Linear.
 # A learner with one course: the third part is 0 (the train mean, X is z-scored) and flag = 1.
+# causal (C3_causal): "other courses" as M5_base_causal, only those starting before or with this one.
 class C3(nn.Module):
     def __init__(self, input_dim, s, data):
         super().__init__()
+        self.causal = s["causal"]
         self.mlp = MLPBranch(3 * input_dim + 1, s["hidden_dim"], s["dropout"], s["mlp_layers"])
         self.classifier = nn.Linear(s["hidden_dim"], 1)
         self.fixed = None                                                # fixed, computed at the first forward
 
-    def forward(self, inputs):
+    # [mean x of the course ‖ mean x of the other courses ‖ flag], [N, 2D + 1]
+    def features(self, inputs):
         x = inputs["x"]
-        if self.fixed is None:
-            course, user = inputs["course"], inputs["user"]
-            course_mean = group_mean(x, course, inputs["num_courses"])[course]
+        course, user = inputs["course"], inputs["user"]
+        course_mean = group_mean(x, course, inputs["num_courses"])[course]
+        if self.causal:
+            other_mean, alone = other_courses_mean(x, inputs, causal=True)
+        else:
             user_sum = torch.zeros(inputs["num_users"], x.shape[1], device=x.device).index_add_(0, user, x)
             others = torch.zeros(inputs["num_users"], device=x.device).index_add_(0, user, torch.ones_like(x[:, 0]))[user] - 1
             other_mean = (user_sum[user] - x) / others.clamp(min=1).unsqueeze(1)
             alone = (others == 0).unsqueeze(1)
             other_mean = torch.where(alone, torch.zeros_like(other_mean), other_mean)
-            self.fixed = torch.cat([course_mean, other_mean, alone.float()], dim=1)
+        return torch.cat([course_mean, other_mean, alone.float()], dim=1)
+
+    def forward(self, inputs):
+        x = inputs["x"]
+        if self.fixed is None:
+            self.fixed = self.features(inputs)
         return self.classifier(self.mlp(torch.cat([x, self.fixed], dim=1))).squeeze(-1)
+
+
+# C4: the MLP that M5_base equals as a function class (linear encoder: a mean of x·W0 + b0 is the mean of x
+# times W0 plus b0). Input [x ‖ x̄_e ‖ x̄_{v,−e} ‖ x̃_{v,−e} ‖ flag]:
+#   x̄_e      mean x of the course, the enrollment itself included (as q_e)
+#   x̄_{v,−e} mean x of the learner's other courses (course e left out)
+#   x̃_{v,−e} mean over the learner's other courses e' of x̄_e'   (dropped in C4_nox)
+#   flag      1 if the learner has no other course (then both learner blocks are 0; M5_base uses p_empty)
+# Head exactly as M5_base: Linear -> ReLU -> Dropout -> Linear.
+class C4(nn.Module):
+    def __init__(self, input_dim, s, data):
+        super().__init__()
+        self.use_xtilde = s["use_xtilde"]
+        blocks = 4 if self.use_xtilde else 3
+        d = s["hidden_dim"]
+        self.head = nn.Sequential(nn.Linear(blocks * input_dim + 1, d), nn.ReLU(), nn.Dropout(s["dropout"]), nn.Linear(d, 1))
+        self.fixed = None                                                # fixed, computed at the first forward
+
+    # [x̄_e ‖ x̄_{v,−e} ‖ (x̃_{v,−e}) ‖ flag]
+    def features(self, inputs):
+        x = inputs["x"]
+        course_mean = group_mean(x, inputs["course"], inputs["num_courses"])[inputs["course"]]
+        other_mean, alone = other_courses_mean(x, inputs, causal=False)
+        parts = [course_mean, other_mean]
+        if self.use_xtilde:
+            parts.append(other_courses_mean(course_mean, inputs, causal=False)[0])
+        return torch.cat(parts + [alone.float()], dim=1)
+
+    def forward(self, inputs):
+        if self.fixed is None:
+            self.fixed = self.features(inputs)
+        return self.head(torch.cat([inputs["x"], self.fixed], dim=1)).squeeze(-1)
 
 
 # M5_base: nodes = learners, hyperedges = courses, one membership (v, e) = one enrollment, one layer:
@@ -173,12 +233,14 @@ class C3(nn.Module):
 #             (p_empty, learned, when the learner has no other course)
 #   logit   = Linear(ReLU(Linear([h ‖ q_e ‖ p])) -> dropout)
 # causal: e' only among the courses that start before or with e (pair list of the inputs).
+# encoder_relu (M5_relu): h[v,e] = ReLU(x[v,e]·W0 + b0), so the means of h are no longer functions of the means of x.
 # No per-learner embedding; no label of any pair is an input.
 class M5Base(Contrastive):
     def __init__(self, input_dim, s, data):
         super().__init__()
         d = s["hidden_dim"]
         self.causal = s["causal"]
+        self.encoder_relu = s["encoder_relu"]
         self.project = nn.Linear(input_dim, d)                           # W0
         self.empty = nn.Parameter(torch.zeros(2 * d))                    # p_empty
         self.head = nn.Sequential(nn.Linear(4 * d, d), nn.ReLU(), nn.Dropout(s["dropout"]), nn.Linear(d, 1))
@@ -186,6 +248,8 @@ class M5Base(Contrastive):
     def course_and_pair(self, inputs):
         course = inputs["course"]
         h = self.project(inputs["x"])
+        if self.encoder_relu:
+            h = torch.relu(h)
         q = group_mean(h, course, inputs["num_courses"])[course]
         return h, q, torch.cat([h, q], dim=1)
 
@@ -250,7 +314,7 @@ class M0(nn.Module):
         return self.net(inputs["x"], inputs["graph"])
 
 
-MODEL_CLASSES = {"m0": M0, "m1": M1, "m2": M2, "c1": C1, "c2": C2, "c3": C3, "m5_base": M5Base, "m5": M5}
+MODEL_CLASSES = {"m0": M0, "m1": M1, "m2": M2, "c1": C1, "c2": C2, "c3": C3, "c4": C4, "m5_base": M5Base, "m5": M5}
 
 
 def build_model(input_dim, s, data):

@@ -149,3 +149,28 @@ SCENARIOS="M A4 H A4H" bash scripts/run_ablation.sh
 python scripts/selfloop_mlp_tests.py --results-dir outputs/ABLATION/xuetangx --data-dir data/processed/simple
 python scripts/selfloop_mlp_tests.py --results-dir outputs/ABLATION/oulad --data-dir data/processed/oulad
 ```
+
+## HG-SDP v2 (Course only: M0–M5, baselines C1–C4)
+
+Code in `src/hgsdp_v2/` (plan: KeHoach_ThucNghiem_HG-SDP.md), results in `outputs/hgsdp_v2/`
+(`runs/`, `predictions/`, `tables/main.csv`, `tables/significance.csv`, `tables/robustness.csv`).
+Run with the python of anaconda base on the server (the repository `.venv` is broken), one batch at a time:
+
+```bash
+export PYTHON=/home/vinhlv/anaconda3/bin/python
+bash scripts/run_one_group.sh v2smoke C4 C4_nox M5_relu M5_base_causal C3_causal   # quick test, /tmp
+setsid nohup bash scripts/run_one_group.sh V2_5 > /tmp/V2_5.out 2>&1 < /dev/null &
+bash scripts/run_one_group.sh v2tables
+```
+
+Commits that produced the reported numbers (every run JSON also stores its commit and python):
+
+| Batch | Models | Commit |
+|---|---|---|
+| V2_1 | M0 (rerun), M1, C1, C2, M5_base | `03fbc97` |
+| V2_2 | M2, M3, M4, M5, C3 | `03fbc97` |
+| V2_5 | C4, C4_nox, M5_relu, M5_base_causal, C3_causal | see `git_commit` in the run JSON |
+
+Later commits (diagram, README, batch 5 code) do not change the code path of the models of V2_1 and V2_2.
+Runs are not bitwise reproducible on CUDA (`index_add_` and sparse products use atomic adds): a rerun can
+differ in the fourth decimal.

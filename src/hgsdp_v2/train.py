@@ -108,6 +108,32 @@ def check_m5(model, inputs, data, s):
                          f"q and p[v,-e] match (max |diff| p = {(p[i] - expected).abs().max().item():.2e})")
 
 
+# C3, C3_causal, C4, C4_nox: the fixed input blocks of a few enrollments against a direct numpy computation
+# (5 enrollments of learners with ≥ 2 courses, 1 of a learner with one course). Stops the run if they differ.
+def check_features(model, inputs, data, s):
+    with torch.no_grad():
+        fixed = model.features(inputs).cpu().numpy()
+    x = data["features"]
+    user, course = data["user_index"], data["course_index"]
+    start = course_start(data)[course] if s["causal"] else None
+    count = np.bincount(user)[user]
+    rng = np.random.default_rng(0)
+    chosen = list(rng.choice(np.flatnonzero(count >= 2), 5, replace=False)) + list(np.flatnonzero(count == 1)[:1])
+    for i in chosen:
+        others = np.flatnonzero((user == user[i]) & (np.arange(len(user)) != i))
+        if start is not None:
+            others = others[start[others] <= start[i]]
+        zero = np.zeros(x.shape[1], dtype=np.float32)
+        blocks = [x[course == course[i]].mean(0), x[others].mean(0) if len(others) else zero]
+        if s["model"] == "c4" and s["use_xtilde"]:
+            blocks.append(np.mean([x[course == course[j]].mean(0) for j in others], axis=0) if len(others) else zero)
+        expected = np.concatenate(blocks + [np.array([float(len(others) == 0)], dtype=np.float32)])
+        if not np.allclose(fixed[i], expected, atol=1e-4):
+            raise SystemExit(f"check {s['model']}: input blocks of enrollment {i} differ from the direct computation")
+        log("check", f"{s['model']} enrollment {i}: learner has {count[i]} course(s), {len(others)} in the context, "
+                     f"input blocks match (max |diff| = {np.abs(fixed[i] - expected).max():.2e})")
+
+
 def run(dataset, model_name, seed, s, device, out, split_kind):
     started = time.perf_counter()
     data = load_v2(dataset, seed, split_kind)
@@ -118,7 +144,7 @@ def run(dataset, model_name, seed, s, device, out, split_kind):
               "course": torch.as_tensor(data["course_index"], device=device),
               "user": torch.as_tensor(data["user_index"], device=device),
               "num_courses": data["num_courses"], "num_users": data["num_users"]}
-    if s["model"] == "m5" or (s["model"] == "m5_base" and s["causal"]):
+    if s["model"] == "m5" or s["causal"]:
         target, source = learner_pairs(data, s["causal"])
         inputs["pair_target"] = torch.as_tensor(target, device=device)
         inputs["pair_source"] = torch.as_tensor(source, device=device)
@@ -132,6 +158,8 @@ def run(dataset, model_name, seed, s, device, out, split_kind):
     model = build_model(inputs["x"].shape[1], s, data).to(device)
     if s["model"] in ("m5_base", "m5"):
         check_m5(model, inputs, data, s)
+    if s["model"] in ("c3", "c4"):
+        check_features(model.to(device), inputs, data, s)
     batches = None
     if s["cl_lambda"] > 0:
         batches = Batches(data, s, seed, "course_learner" if s["model"] == "m5" else "course")

@@ -32,7 +32,9 @@ DEFAULT = {
     "cl_projection": 64,      # projection head g: Linear(· -> 64) + L2 norm
     "cl_courses": 32,         # SupCon batch: courses per batch (OULAD: all 22) ...
     "cl_per_course": 64,      # ... and train enrollments per course, half of each label when possible
-    "causal": False,          # M5: learner context only from courses that start before or with this one
+    "causal": False,          # M5, C3: learner context only from courses that start before or with this one
+    "encoder_relu": False,    # M5_base: h = ReLU(x·W0 + b0) instead of x·W0 + b0 (M5_relu)
+    "use_xtilde": True,       # C4: keep the block x̃ (mean of the course means of the other courses)
     "learning_rate": 1e-3,
     "weight_decay": 1e-5,
     "epochs": 1000,
@@ -59,6 +61,11 @@ MODELS = {
     "M5_base_causal": {"model": "m5_base", "causal": True},
     "M5_causal": dict(CL, model="m5", causal=True),
     "M0v2": {"model": "m0"},              # M0 (hgsdp_one_group, config full) trained here: learner split only
+    # batch 5 (advisor, 2026-12-08): is M5_base more than an MLP on precomputed means, and without future courses?
+    "C4": {"model": "c4"},                # MLP equal to M5_base as a function class
+    "C4_nox": {"model": "c4", "use_xtilde": False},                  # C4 without x̃ (C3 inputs, M5_base head)
+    "M5_relu": {"model": "m5_base", "encoder_relu": True},           # nonlinear encoder
+    "C3_causal": {"model": "c3", "causal": True},                    # C3 with the causal "other courses"
 }
 
 # M0 is run by src/hgsdp_one_group/train.py, its files are named after its config.
@@ -107,6 +114,8 @@ BATCH_3 = tuple(sorted({sensitivity_model(m, n, v) for (m, n), vs in SENSITIVITY
                        - set(BATCH_2)))
 BATCH_4_CAUSAL = ("M5_base_causal", "M5_causal")                 # enrollment split, as the other batches
 BATCH_4_LEARNER = ("M0v2", "C2", "M4", "M5_base", "M5")          # learner split (StratifiedGroupKFold)
+BATCH_5 = ("C4", "M5_base_causal", "C3_causal", "C4_nox", "M5_relu")   # the deciding models first
+CAUSAL_MODELS = ("M5_base_causal", "M5_causal", "C3_causal")     # each against the model without "_causal"
 
 
 # Model lists for scripts/run_one_group.sh, e.g. python src/hgsdp_v2/settings.py BATCH_3

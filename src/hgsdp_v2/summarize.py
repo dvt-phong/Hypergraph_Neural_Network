@@ -22,10 +22,25 @@ import numpy as np
 import settings
 from metrics import all_metrics
 
-MAIN_MODELS = ("M0", "M1", "M2", "M3", "M4", "M5_base", "M5", "C1", "C2", "C3")
+MAIN_MODELS = ("M0", "M1", "M2", "M3", "M4", "M5_base", "M5", "C1", "C2", "C3",
+               "C4", "C4_nox", "M5_relu", "M5_base_causal", "C3_causal")
 CANDIDATES = ("M0", "M1", "M2", "M3", "M4", "M5_base", "M5")             # for "best"
 PAIRS = ("M1:M0", "M2:M1", "M3:M1", "M4:M2", "M5_base:M0", "M5_base:C3", "M5:M5_base", "M5:M0", "M5:C3",
-         "best:C1", "best:C2")
+         "best:C1", "best:C2",
+         # batch 5
+         "C4:M5_base", "C4_nox:C3", "C4:C4_nox", "M5_relu:M5_base",
+         "M5_base_causal:M0", "M5_base_causal:C3_causal", "M5_base_causal:M5_base", "C3_causal:C3")
+# How to read a pair (column note of significance.csv).
+NOTES = {
+    "C4:M5_base": "same function class; report the mean difference against the seed std, not p",
+    "C4_nox:C3": "same inputs, different head (hidden layers and dropout position)",
+    "C4:C4_nox": "contribution of the block x̃ (course means of the other courses)",
+    "M5_relu:M5_base": "nonlinear vs linear encoder",
+    "M5_base_causal:M0": "causal context vs no learner context",
+    "M5_base_causal:C3_causal": "causal vs causal: hypergraph vs hand-built features with the same information",
+    "M5_base_causal:M5_base": "cost of leaving future courses out",
+    "C3_causal:C3": "cost of leaving future courses out (baseline)",
+}
 METRICS = ("auc", "aupr", "precision", "recall", "f1", "within_course_auc", "n_unique_prob")
 COURSE_INDEX = {}
 
@@ -139,12 +154,14 @@ def significance_rows(out):
                 a, b, z, p = delong(labels_a, prob_a, prob_b)
                 auc_a.append(a)
                 auc_b.append(b)
-                rows.append({"dataset": dataset, "pair": pair, "model_a": model_a, "model_b": model_b, "seed": seed,
+                rows.append({"dataset": dataset, "pair": pair, "note": NOTES.get(pair, ""), "model_a": model_a,
+                             "model_b": model_b, "seed": seed,
                              "auc_a": f"{a:.4f}", "auc_b": f"{b:.4f}", "delta_auc": f"{a - b:+.4f}",
                              "z": f"{z:.3f}", "p": f"{p:.2e}", "test": "DeLong"})
             t, p = stats.ttest_rel(auc_a, auc_b)
             delta = np.asarray(auc_a) - np.asarray(auc_b)
-            rows.append({"dataset": dataset, "pair": pair, "model_a": model_a, "model_b": model_b, "seed": "all",
+            rows.append({"dataset": dataset, "pair": pair, "note": NOTES.get(pair, ""), "model_a": model_a,
+                         "model_b": model_b, "seed": "all",
                          "auc_a": f"{np.mean(auc_a):.4f}", "auc_b": f"{np.mean(auc_b):.4f}",
                          "delta_auc": f"{delta.mean():+.4f} ± {delta.std(ddof=1):.4f}",
                          "z": f"t={t:.3f}", "p": f"{p:.2e}", "test": "paired t-test (5 seeds)"})
@@ -174,7 +191,7 @@ def robustness_rows(out):
     rows = []
     learner_out = out / settings.LEARNER_SPLIT
     checks = [("learner split", "M0" if m == "M0v2" else m, out, m, learner_out) for m in settings.BATCH_4_LEARNER]
-    checks += [("causal context", m.replace("_causal", ""), out, m, out) for m in settings.BATCH_4_CAUSAL]
+    checks += [("causal context", m.replace("_causal", ""), out, m, out) for m in settings.CAUSAL_MODELS]
     for dataset in settings.DATASETS:
         for check, base, base_out, variant, variant_out in checks:
             found_base = seed_metrics(base_out, dataset, base)
@@ -227,7 +244,7 @@ if __name__ == "__main__":
 
     significance = significance_rows(out)
     write(tables / "significance.csv", significance,
-          ("dataset", "pair", "model_a", "model_b", "seed", "auc_a", "auc_b", "delta_auc", "z", "p", "test"))
+          ("dataset", "pair", "model_a", "model_b", "seed", "auc_a", "auc_b", "delta_auc", "z", "p", "test", "note"))
     for row in significance:
         if row["seed"] == "all":
             print(f"{row['dataset']} {row['model_a']} vs {row['model_b']}: Δ {row['delta_auc']}, {row['z']}, p {row['p']}")
