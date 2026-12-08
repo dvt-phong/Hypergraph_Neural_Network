@@ -53,6 +53,9 @@
 #     V2_3  sensitivity: K 1/2/8 (M2, M4); λ .05/.2/.5 and τ .07/.5 (M4, M5)             (160 runs)
 #     V2_4  M5_base_causal, M5_causal; learner split: M0v2, C2, M4, M5_base, M5            (70 runs)
 #     V2_5  C4, M5_base_causal, C3_causal, C4_nox, M5_relu (advisor's check, 2026-12-08)    (50 runs)
+#     V2_6  ablation of M5_base: noP, noQ, hOnly, pNoQ  -> tables/ablation.csv              (40 runs)
+#     V2_7  sensitivity of M5_base: hidden_dim 32/64/256, dropout 0/.1/.5,
+#           learning_rate 1e-4/5e-4/5e-3, weight_decay 0/1e-4/1e-3 -> tables/sensitivity.csv (120 runs)
 #   bash scripts/run_one_group.sh v2tables  tables/main.csv, significance.csv, sensitivity.csv, robustness.csv
 #   logs: outputs/hgsdp_v2/logs/<batch>_<stamp>_{driver,xuetangx,oulad}.log
 
@@ -286,6 +289,8 @@ v2batch1() { v2batch V2_1 "$(v2_models BATCH_1)" yes; }
 v2batch2() { v2batch V2_2 "$(v2_models BATCH_2)"; }
 v2batch3() { v2batch V2_3 "$(v2_models BATCH_3)"; }
 v2batch5() { v2batch V2_5 "$(v2_models BATCH_5)"; }
+v2batch6() { v2batch V2_6 "$(v2_models BATCH_6)"; }
+v2batch7() { v2batch V2_7 "$(v2_models BATCH_7)"; }
 v2batch4() {
     v2batch V2_4_causal "$(v2_models BATCH_4_CAUSAL)"
     v2batch V2_4_learner "$(v2_models BATCH_4_LEARNER)" no learner
@@ -300,6 +305,9 @@ case "$COMMAND" in
     V2_3) v2batch3 ;;
     V2_4) v2batch4 ;;
     V2_5) v2batch5 ;;
+    V2_6) v2batch6 ;;
+    V2_7) v2batch7 ;;
+    V2_67) v2batch6; v2batch7 ;;
     V2_ALL) v2batch1; v2batch2; v2batch3; v2batch4 ;;
     v2tables) v2tables ;;
     smoke) smoke ;;
@@ -311,7 +319,7 @@ case "$COMMAND" in
             CONFIGS_OF="CONFIGS_$COMMAND"
             experiment "$COMMAND" "${!CONFIGS_OF}"
         else
-            echo "usage: bash scripts/run_one_group.sh smoke|b3course|status|tables|${EXPERIMENTS// /|}|v2diag|v2smoke|V2_1|V2_2|V2_3|V2_4|V2_5|V2_ALL|v2tables" >&2
+            echo "usage: bash scripts/run_one_group.sh smoke|b3course|status|tables|${EXPERIMENTS// /|}|v2diag|v2smoke|V2_1|V2_2|V2_3|V2_4|V2_5|V2_6|V2_7|V2_67|V2_ALL|v2tables" >&2
             exit 1
         fi
         ;;

@@ -234,6 +234,9 @@ class C4(nn.Module):
 #   logit   = Linear(ReLU(Linear([h ‖ q_e ‖ p])) -> dropout)
 # causal: e' only among the courses that start before or with e (pair list of the inputs).
 # encoder_relu (M5_relu): h[v,e] = ReLU(x[v,e]·W0 + b0), so the means of h are no longer functions of the means of x.
+# Ablation (batch 6): use_course = False drops q_e from z; use_learner = False drops p[v,−e] from z;
+# learner_q = False makes p[v,−e] the mean of h[v,e'] alone (no q_e'). M5_base_noQ sets both use_course and
+# learner_q to False, so no course aggregation is left anywhere.
 # No per-learner embedding; no label of any pair is an input.
 class M5Base(Contrastive):
     def __init__(self, input_dim, s, data):
@@ -242,8 +245,17 @@ class M5Base(Contrastive):
         self.causal = s["causal"]
         self.encoder_relu = s["encoder_relu"]
         self.project = nn.Linear(input_dim, d)                           # W0
-        self.empty = nn.Parameter(torch.zeros(2 * d))                    # p_empty
-        self.head = nn.Sequential(nn.Linear(4 * d, d), nn.ReLU(), nn.Dropout(s["dropout"]), nn.Linear(d, 1))
+        self.use_course = s["use_course"]
+        self.use_learner = s["use_learner"]
+        self.learner_q = s["learner_q"]
+        pair_dim = 2 * d if self.learner_q else d
+        self.empty = nn.Parameter(torch.zeros(pair_dim))                 # p_empty
+        z_dim = d + (d if self.use_course else 0) + (pair_dim if self.use_learner else 0)
+        self.head = nn.Sequential(nn.Linear(z_dim, d), nn.ReLU(), nn.Dropout(s["dropout"]), nn.Linear(d, 1))
+
+    # what p[v,−e] averages over the other courses e': [h[v,e'] ‖ q_e'], or h[v,e'] alone (learner_q = False)
+    def pair_of(self, h, q):
+        return torch.cat([h, q], dim=1) if self.learner_q else h
 
     def course_and_pair(self, inputs):
         course = inputs["course"]
@@ -251,7 +263,7 @@ class M5Base(Contrastive):
         if self.encoder_relu:
             h = torch.relu(h)
         q = group_mean(h, course, inputs["num_courses"])[course]
-        return h, q, torch.cat([h, q], dim=1)
+        return h, q, self.pair_of(h, q)
 
     # p[v,−e] from the weights of the pairs (target, source); a target without a source gets p_empty.
     def from_pairs(self, pair, weight, inputs):
@@ -277,7 +289,7 @@ class M5Base(Contrastive):
 
     def forward(self, inputs):
         h, q, p = self.context(inputs)
-        z = torch.cat([h, q, p], dim=1)
+        z = torch.cat([h] + ([q] if self.use_course else []) + ([p] if self.use_learner else []), dim=1)
         self.embedding = z
         return self.head(z).squeeze(-1)
 

@@ -81,7 +81,7 @@ def check_m5(model, inputs, data, s):
     model.eval()
     with torch.no_grad():
         h, q, p = model.context(inputs)
-        pair = torch.cat([h, q], dim=1)
+        pair = model.pair_of(h, q)
         user, course = data["user_index"], data["course_index"]
         start = course_start(data)[course] if s["causal"] else None
         count = np.bincount(user)[user]

@@ -35,6 +35,9 @@ DEFAULT = {
     "causal": False,          # M5, C3: learner context only from courses that start before or with this one
     "encoder_relu": False,    # M5_base: h = ReLU(x·W0 + b0) instead of x·W0 + b0 (M5_relu)
     "use_xtilde": True,       # C4: keep the block x̃ (mean of the course means of the other courses)
+    "use_course": True,       # M5_base: q_e (course context) in z
+    "use_learner": True,      # M5_base: p[v,−e] (learner context) in z
+    "learner_q": True,        # M5_base: p[v,−e] averages [h[v,e'] ‖ q_e'] (False: h[v,e'] alone)
     "learning_rate": 1e-3,
     "weight_decay": 1e-5,
     "epochs": 1000,
@@ -66,6 +69,17 @@ MODELS = {
     "C4_nox": {"model": "c4", "use_xtilde": False},                  # C4 without x̃ (C3 inputs, M5_base head)
     "M5_relu": {"model": "m5_base", "encoder_relu": True},           # nonlinear encoder
     "C3_causal": {"model": "c3", "causal": True},                    # C3 with the causal "other courses"
+    # batch 6, ablation of M5_base (z = [h ‖ q_e ‖ p[v,−e]]), each against M5_base
+    "M5_base_noP": {"model": "m5_base", "use_learner": False},                    # A1 z = [h ‖ q_e]
+    "M5_base_noQ": {"model": "m5_base", "use_course": False, "learner_q": False},  # A2 z = [h ‖ mean h[v,e']]
+    "M5_base_hOnly": {"model": "m5_base", "use_course": False, "use_learner": False},  # A3 z = h
+    "M5_base_pNoQ": {"model": "m5_base", "learner_q": False},                     # A4 z = [h ‖ q_e ‖ mean h[v,e']]
+}
+ABLATION = {
+    "M5_base_noP": "A1 without learner context p[v,−e]: z = [h ‖ q_e]",
+    "M5_base_noQ": "A2 without course context (q_e and q_e'): z = [h ‖ mean h[v,e']]",
+    "M5_base_hOnly": "A3 without hypergraph context: z = h",
+    "M5_base_pNoQ": "A4 learner context without q_e': z = [h ‖ q_e ‖ mean h[v,e']]",
 }
 
 # M0 is run by src/hgsdp_one_group/train.py, its files are named after its config.
@@ -91,8 +105,14 @@ SENSITIVITY = {
     ("M4", "cl_tau"): (0.07, 0.1, 0.5),
     ("M5", "cl_lambda"): (0.05, 0.1, 0.2, 0.5),
     ("M5", "cl_tau"): (0.07, 0.1, 0.5),
+    # batch 7, sensitivity of M5_base (defaults 128, 0.3, 1e-3, 1e-5)
+    ("M5_base", "hidden_dim"): (32, 64, 128, 256),
+    ("M5_base", "dropout"): (0.0, 0.1, 0.3, 0.5),
+    ("M5_base", "learning_rate"): (1e-4, 5e-4, 1e-3, 5e-3),
+    ("M5_base", "weight_decay"): (0.0, 1e-5, 1e-4, 1e-3),
 }
-SHORT = {"prototypes": "K", "cl_lambda": "lam", "cl_tau": "tau"}
+SHORT = {"prototypes": "K", "cl_lambda": "lam", "cl_tau": "tau", "hidden_dim": "d", "dropout": "do",
+         "learning_rate": "lr", "weight_decay": "wd"}
 
 
 def sensitivity_model(model, name, value):
@@ -110,11 +130,14 @@ for (_model, _name), _values in SENSITIVITY.items():
 
 BATCH_1 = ("M1", "C1", "C2", "M5_base")
 BATCH_2 = ("M2", "M3", "M4", "M5", "C3")
-BATCH_3 = tuple(sorted({sensitivity_model(m, n, v) for (m, n), vs in SENSITIVITY.items() for v in vs}
-                       - set(BATCH_2)))
+BATCH_3 = tuple(sorted({sensitivity_model(m, n, v) for (m, n), vs in SENSITIVITY.items() for v in vs
+                        if m != "M5_base"} - set(BATCH_2)))
 BATCH_4_CAUSAL = ("M5_base_causal", "M5_causal")                 # enrollment split, as the other batches
 BATCH_4_LEARNER = ("M0v2", "C2", "M4", "M5_base", "M5")          # learner split (StratifiedGroupKFold)
 BATCH_5 = ("C4", "M5_base_causal", "C3_causal", "C4_nox", "M5_relu")   # the deciding models first
+BATCH_6 = tuple(ABLATION)                                       # ablation of M5_base (40 runs)
+BATCH_7 = tuple(sorted({sensitivity_model(m, n, v) for (m, n), vs in SENSITIVITY.items() for v in vs
+                        if m == "M5_base"} - {"M5_base"}))       # sensitivity of M5_base (120 runs)
 CAUSAL_MODELS = ("M5_base_causal", "M5_causal", "C3_causal")     # each against the model without "_causal"
 
 

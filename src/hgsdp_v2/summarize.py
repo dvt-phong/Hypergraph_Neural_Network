@@ -8,7 +8,8 @@
 #   main.csv          model × dataset: mean ± std (n − 1) over the seeds
 #   significance.csv  DeLong per seed + paired t-test over the 5 seeds (pairs of section 5 of the plan;
 #                     "best" = the model among M0–M5 with the highest mean validation AUC)
-#   sensitivity.csv   batch 3: one row per (model, hyperparameter, value)
+#   sensitivity.csv   batches 3 and 7: one row per (model, hyperparameter, value)
+#   ablation.csv      batch 6: each ablation of M5_base against M5_base (significance in significance.csv)
 #   robustness.csv    batch 4: learner split vs enrollment split, causal vs full learner context
 
 import argparse
@@ -23,13 +24,13 @@ import settings
 from metrics import all_metrics
 
 MAIN_MODELS = ("M0", "M1", "M2", "M3", "M4", "M5_base", "M5", "C1", "C2", "C3",
-               "C4", "C4_nox", "M5_relu", "M5_base_causal", "C3_causal")
+               "C4", "C4_nox", "M5_relu", "M5_base_causal", "C3_causal") + tuple(settings.ABLATION)
 CANDIDATES = ("M0", "M1", "M2", "M3", "M4", "M5_base", "M5")             # for "best"
 PAIRS = ("M1:M0", "M2:M1", "M3:M1", "M4:M2", "M5_base:M0", "M5_base:C3", "M5:M5_base", "M5:M0", "M5:C3",
          "best:C1", "best:C2",
          # batch 5
          "C4:M5_base", "C4_nox:C3", "C4:C4_nox", "M5_relu:M5_base",
-         "M5_base_causal:M0", "M5_base_causal:C3_causal", "M5_base_causal:M5_base", "C3_causal:C3")
+         "M5_base_causal:M0", "M5_base_causal:C3_causal", "M5_base_causal:M5_base", "C3_causal:C3") +         tuple(f"M5_base:{m}" for m in settings.ABLATION)                    # batch 6
 # How to read a pair (column note of significance.csv).
 NOTES = {
     "C4:M5_base": "same function class; report the mean difference against the seed std, not p",
@@ -40,6 +41,7 @@ NOTES = {
     "M5_base_causal:C3_causal": "causal vs causal: hypergraph vs hand-built features with the same information",
     "M5_base_causal:M5_base": "cost of leaving future courses out",
     "C3_causal:C3": "cost of leaving future courses out (baseline)",
+    **{f"M5_base:{m}": f"ablation {text}" for m, text in settings.ABLATION.items()},
 }
 METRICS = ("auc", "aupr", "precision", "recall", "f1", "within_course_auc", "n_unique_prob")
 COURSE_INDEX = {}
@@ -185,6 +187,26 @@ def sensitivity_rows(out):
     return rows
 
 
+# Batch 6: each ablation of M5_base against M5_base (delta = ablation − M5_base, negative = the part helps).
+def ablation_rows(out):
+    rows = []
+    for dataset in settings.DATASETS:
+        full = seed_metrics(out, dataset, "M5_base")
+        for model, text in settings.ABLATION.items():
+            found = seed_metrics(out, dataset, model)
+            if found is None:
+                continue
+            row = {"dataset": dataset, "model": model, "ablation": text, "seeds": len(found["seeds"]),
+                   "test_auc": mean_std(found["auc"]), "test_aupr": mean_std(found["aupr"]),
+                   "f1": mean_std(found["f1"]), "within_course_auc": mean_std(found["within_course_auc"]),
+                   "val_auc": mean_std(found["val_auc"]), "delta_auc": "", "delta_aupr": ""}
+            if full:
+                row["delta_auc"] = f"{np.mean(found['auc']) - np.mean(full['auc']):+.4f}"
+                row["delta_aupr"] = f"{np.mean(found['aupr']) - np.mean(full['aupr']):+.4f}"
+            rows.append(row)
+    return rows
+
+
 # Batch 4. Learner split: each model of BATCH_4_LEARNER on <out>/learner_split against the same model on the
 # enrollment split (M0v2 against M0). Causal: M5_base_causal against M5_base, M5_causal against M5.
 def robustness_rows(out):
@@ -255,6 +277,13 @@ if __name__ == "__main__":
                    "within_course_auc", "b_std_k")
         write(tables / "sensitivity.csv", sensitivity, columns)
         show(sensitivity, columns)
+
+    ablation = ablation_rows(out)
+    if ablation:
+        columns = ("dataset", "model", "ablation", "seeds", "test_auc", "delta_auc", "test_aupr", "delta_aupr", "f1",
+                   "within_course_auc", "val_auc")
+        write(tables / "ablation.csv", ablation, columns)
+        show(ablation, columns)
 
     robustness = robustness_rows(out)
     if robustness:
