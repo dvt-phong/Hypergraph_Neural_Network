@@ -1,6 +1,8 @@
 # M5_base against the baselines, on the same test enrollments, from the saved predictions (no model is run):
 #   python src/hgsdp_v2/compare_baselines.py
 #   python src/hgsdp_v2/compare_baselines.py --models KNN DT LR --main M5_base
+#   python src/hgsdp_v2/compare_baselines.py --main M5_base_causal --tag causal --datasets xuetangx     (task 9)
+#   python src/hgsdp_v2/compare_baselines.py --models GRU XGBoost --main M5_base --tag learner --datasets xuetangx #       --out outputs/hgsdp_v2/learner_split --baseline-dir outputs/baselines_learner                       (task 8)
 # Inputs:
 #   M5_base   outputs/hgsdp_v2/predictions/<dataset>/M5_base_seed<s>.npz (node, y_true, prob; node = row of X)
 #   baseline  XuetangX outputs/baselines/<M>/seed<s>_test.csv, OULAD outputs/oulad/baselines/<M>/seed<s>_test.csv
@@ -10,8 +12,10 @@
 # the run stops if the enrollments or the labels differ. Metrics are computed again for every model in the same way
 # (AUC, AUPR, P / R / F1 of the dropout class at 0.5, within-course AUC).
 # Output (outputs/hgsdp_v2/tables):
-#   baselines.csv               STT, model, dataset, seeds, mean ± std (n − 1) over the seeds
-#   baselines_significance.csv  M5_base vs each baseline: DeLong per seed + paired t-test over the 5 seeds
+#   baselines[_<tag>].csv               STT, model, dataset, seeds, mean ± std (n − 1) over the seeds
+#   baselines[_<tag>]_significance.csv  main vs each baseline: DeLong per seed + paired t-test over the 5 seeds
+# Missing baselines are listed and left out (CA-TFHN: outputs/baselines/CA-TFHN from baseline/CA-TFHN/run_catfhn.sh;
+# XGBoost_C4: baseline/ML/XGBoost.py --context c4).
 
 import argparse
 import csv
@@ -26,7 +30,7 @@ from summarize import course_index, mean_std, predictions, write
 
 ROOT = Path(__file__).resolve().parents[2]
 BASELINES = ("KNN", "DT", "AdaBoost", "SVM", "LR", "GBDT", "XGBoost",
-             "LSTM", "GRU", "CNN", "CNN-RNN", "CFIN", "MST-GCN")
+             "LSTM", "GRU", "CNN", "CNN-RNN", "CFIN", "MST-GCN", "CA-TFHN", "XGBoost_C4")
 BASELINE_DIR = {"xuetangx": ROOT / "outputs" / "baselines", "oulad": ROOT / "outputs" / "oulad" / "baselines"}
 METRICS = ("auc", "aupr", "precision", "recall", "f1", "within_course_auc")
 ENROLL = {}
@@ -89,11 +93,19 @@ if __name__ == "__main__":
     parser.add_argument("--out", default=str(settings.OUTPUTS))
     parser.add_argument("--main", default="M5_base")
     parser.add_argument("--models", nargs="+", default=list(BASELINES))
+    parser.add_argument("--datasets", nargs="+", default=list(settings.DATASETS), choices=list(settings.DATASETS))
+    parser.add_argument("--tag", default="", help="suffix of the output files (empty: baselines.csv)")
+    parser.add_argument("--baseline-dir", help="folder with <model>/seed<s>_test.csv for every dataset given "
+                                               "(default: outputs/baselines, OULAD outputs/oulad/baselines)")
     arguments = parser.parse_args()
     out = Path(arguments.out)
+    if arguments.baseline_dir:
+        for name in arguments.datasets:
+            BASELINE_DIR[name] = Path(arguments.baseline_dir)
+    suffix = f"_{arguments.tag}" if arguments.tag else ""
 
     table, significance = [], []
-    for dataset in settings.DATASETS:
+    for dataset in arguments.datasets:
         found, pairs = collect(out, dataset, arguments.main, arguments.models)
         for number, model in enumerate(list(arguments.models) + [arguments.main], start=1):
             result = found[model]
@@ -125,10 +137,10 @@ if __name__ == "__main__":
                                  "z": f"t={t:.3f}", "p": f"{p:.2e}", "test": "paired t-test (5 seeds)"})
 
     columns = ["STT", "model", "dataset", "seeds", *METRICS]
-    write(out / "tables" / "baselines.csv", table, columns)
-    write(out / "tables" / "baselines_significance.csv", significance,
+    write(out / "tables" / f"baselines{suffix}.csv", table, columns)
+    write(out / "tables" / f"baselines{suffix}_significance.csv", significance,
           ["dataset", "model_a", "model_b", "seed", "auc_a", "auc_b", "delta_auc", "z", "p", "test"])
-    for dataset in settings.DATASETS:
+    for dataset in arguments.datasets:
         print(f"\n{dataset}: STT | model | seeds | AUC | Precision | Recall | F1")
         for row in table:
             if row["dataset"] == dataset:

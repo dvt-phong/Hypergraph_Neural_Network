@@ -38,6 +38,8 @@ DEFAULT = {
     "use_course": True,       # M5_base: q_e (course context) in z
     "use_learner": True,      # M5_base: p[v,−e] (learner context) in z
     "learner_q": True,        # M5_base: p[v,−e] averages [h[v,e'] ‖ q_e'] (False: h[v,e'] alone)
+    "use_std": False,         # C4_std: + std of x in the course (std_e), advisor's list task 11
+    "rewire": None,           # "course" / "user": degree-preserving rewiring of the memberships (rewire.py), task 4
     "learning_rate": 1e-3,
     "weight_decay": 1e-5,
     "epochs": 1000,
@@ -74,6 +76,13 @@ MODELS = {
     "M5_base_noQ": {"model": "m5_base", "use_course": False, "learner_q": False},  # A2 z = [h ‖ mean h[v,e']]
     "M5_base_hOnly": {"model": "m5_base", "use_course": False, "use_learner": False},  # A3 z = h
     "M5_base_pNoQ": {"model": "m5_base", "learner_q": False},                     # A4 z = [h ‖ q_e ‖ mean h[v,e']]
+    # batch 8 (advisor's list 2026-12-09, XuetangX only; LONG = 5000 epochs, patience 500, for runs that hit the
+    # 1000-epoch cap)
+    "M5_base_rwC": {"model": "m5_base", "rewire": "course"},       # task 4: courses shuffled among enrollments
+    "M5_base_rwU": {"model": "m5_base", "rewire": "user"},         # task 4: learners shuffled among enrollments
+    "C4_long": {"model": "c4", "epochs": 5000, "patience": 500},   # task 7: C4 run to convergence
+    "M5_base_long": {"model": "m5_base", "epochs": 5000, "patience": 500},   # task 7: same budget for M5_base
+    "C4_std_long": {"model": "c4", "use_std": True, "epochs": 5000, "patience": 500},   # task 11: C4 + std_e
 }
 ABLATION = {
     "M5_base_noP": "A1 without learner context p[v,−e]: z = [h ‖ q_e]",
@@ -138,6 +147,16 @@ BATCH_5 = ("C4", "M5_base_causal", "C3_causal", "C4_nox", "M5_relu")   # the dec
 BATCH_6 = tuple(ABLATION)                                       # ablation of M5_base (40 runs)
 BATCH_7 = tuple(sorted({sensitivity_model(m, n, v) for (m, n), vs in SENSITIVITY.items() for v in vs
                         if m == "M5_base"} - {"M5_base"}))       # sensitivity of M5_base (120 runs)
+BATCH_8 = BATCH_6 + ("M5_base_rwC", "M5_base_rwU", "C4_long", "M5_base_long", "C4_std_long")   # 50 runs, XuetangX
+BATCH_8_LEARNER = ("M0v2", "M5_base", "M5_base_causal")          # task 8, learner split (15 runs, XuetangX)
+# Rows of tables/ablation.csv besides the A1–A4 runs: variants already run in batches 2, 4 and 5
+ABLATION_EXTRA = {
+    "M5_base_causal": "only courses that start before or with e in p[v,−e]",
+    "M5_relu": "ReLU encoder h = ReLU(x·W0 + b0)",
+    "M5": "+ attention over the other courses + SupCon",
+    "M5_base_rwC": "courses rewired (sizes kept)",
+    "M5_base_rwU": "learners rewired (number of courses kept)",
+}
 CAUSAL_MODELS = ("M5_base_causal", "M5_causal", "C3_causal")     # each against the model without "_causal"
 
 

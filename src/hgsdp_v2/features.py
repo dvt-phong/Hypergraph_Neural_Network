@@ -17,13 +17,21 @@ TRAIN_FOLDS, VALIDATION_FOLDS = 6, 1
 # split "learner": every enrollment of a learner in the same split (batch 4); X is z-scored again with the
 # train rows of the new split, which gives exactly the z-score of log(1 + count) on these rows (the z-score
 # is affine per column).
-def load_v2(dataset, seed, split="enrollment"):
+# rewire = "course" / "user" (batch 8, rewire.py): memberships rewired with the seed; course_index, user_index and
+# course_id are the rewired ones, true_course_index keeps the real course for the within-course AUC.
+def load_v2(dataset, seed, split="enrollment", rewire=None):
     data = load(dataset, seed)
     with np.load(data["path"]) as bundle:
         user_id = bundle["user_id"]
     # same course order as the Course hypergraph (np.unique of course_id)
-    data["course_index"] = np.unique(data["course_id"], return_inverse=True)[1]
+    courses, data["course_index"] = np.unique(data["course_id"], return_inverse=True)
     data["user_index"] = np.unique(user_id, return_inverse=True)[1]
+    data["true_course_index"] = data["course_index"]
+    data["rewire"] = rewire
+    if rewire is not None:
+        from rewire import rewire as rewire_memberships
+        data["user_index"], data["course_index"] = rewire_memberships(data["user_index"], data["course_index"], rewire, seed)
+        data["course_id"] = courses[data["course_index"]]                # the Hypergraph reads course_id
     data["num_courses"] = int(data["course_index"].max()) + 1
     data["num_users"] = int(data["user_index"].max()) + 1
     data["split_kind"] = split

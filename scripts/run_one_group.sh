@@ -56,6 +56,10 @@
 #     V2_6  ablation of M5_base: noP, noQ, hOnly, pNoQ  -> tables/ablation.csv              (40 runs)
 #     V2_7  sensitivity of M5_base: hidden_dim 32/64/256, dropout 0/.1/.5,
 #           learning_rate 1e-4/5e-4/5e-3, weight_decay 0/1e-4/1e-3 -> tables/sensitivity.csv (120 runs)
+#     V2_8  advisor's list of 2026-12-09, XuetangX only (OULAD on hold): ablation A1–A4, rewiring rwC / rwU,
+#           C4_long, M5_base_long, C4_std_long (45 runs); learner split M0v2, M5_base, M5_base_causal (15 runs);
+#           XGBoost on the C4 input; GRU and XGBoost on the learner split; then every table, including
+#           baselines.csv (+ CA-TFHN, XGBoost_C4), baselines_causal.csv, baselines_learner.csv, by_courses.csv
 #   bash scripts/run_one_group.sh v2tables  tables/main.csv, significance.csv, sensitivity.csv, robustness.csv
 #   logs: outputs/hgsdp_v2/logs/<batch>_<stamp>_{driver,xuetangx,oulad}.log
 
@@ -291,6 +295,41 @@ v2batch3() { v2batch V2_3 "$(v2_models BATCH_3)"; }
 v2batch5() { v2batch V2_5 "$(v2_models BATCH_5)"; }
 v2batch6() { v2batch V2_6 "$(v2_models BATCH_6)"; }
 v2batch7() { v2batch V2_7 "$(v2_models BATCH_7)"; }
+# Batch 8 (advisor's list, 2026-12-09), XuetangX only. Baselines write seed<s>_test.csv; a model whose 5 seeds are
+# already there is skipped.
+v2baseline() {      # v2baseline NAME OUT_DIR COMMAND...   (skip when the 5 test files exist)
+    local name="$1" dir="$2" missing="" seed
+    shift 2
+    for seed in 1 11 111 1111 11111; do [[ -f "$dir/seed${seed}_test.csv" ]] || missing="$missing $seed"; done
+    if [[ -z "$missing" ]]; then echo "[$(date +%T)] $name: 5 seeds already in $dir"; return 0; fi
+    echo "[$(date +%T)] $name: seeds$missing -> $dir"
+    # shellcheck disable=SC2086
+    "$@" --output-dir "$dir" --seeds $missing || { echo "[$(date +%T)] $name FAILED"; return 1; }
+}
+
+v2batch8() {
+    local driver
+    DATASETS="xuetangx"
+    v2batch V2_8 "$(v2_models BATCH_8)"
+    v2batch V2_8_learner "$(v2_models BATCH_8_LEARNER)" no learner
+    driver="$V2_OUT/logs/V2_8_baselines_$(date +%d-%m-%Y_%H-%M).log"
+    {
+        local learner_x="$ROOT/data/processed/simple_learner"
+        "$PYTHON" "$V2_CODE/make_learner_split.py" --dataset xuetangx
+        v2baseline XGBoost_C4 "$ROOT/outputs/baselines/XGBoost_C4" "$PYTHON" "$ROOT/baseline/ML/XGBoost.py" --context c4
+        v2baseline XGBoost_learner "$ROOT/outputs/baselines_learner/XGBoost" "$PYTHON" "$ROOT/baseline/ML/XGBoost.py"             --x-dir "$learner_x"
+        v2baseline GRU_learner "$ROOT/outputs/baselines_learner/GRU" "$PYTHON" "$ROOT/baseline/DL/sequence.py"             --model GRU --x-dir "$learner_x"
+        ls "$ROOT"/outputs/baselines/CA-TFHN/seed*_test.csv 2> /dev/null | wc -l | xargs echo "CA-TFHN XuetangX test files:" 
+        echo "(if fewer than 5: PY=<python of the CA-TFHN env> bash baseline/CA-TFHN/run_catfhn.sh full, then v2tables8)"
+        v2tables8
+    } 2>&1 | tee "$driver"
+}
+
+v2tables8() {
+    v2tables
+    ( cd "$V2_CODE"       && "$PYTHON" compare_baselines.py       && "$PYTHON" compare_baselines.py --main M5_base_causal --tag causal --datasets xuetangx       && "$PYTHON" compare_baselines.py --main M5_base --models GRU XGBoost --tag learner --datasets xuetangx              --out "$V2_OUT/learner_split" --baseline-dir "$ROOT/outputs/baselines_learner"       && "$PYTHON" compare_baselines.py --main M5_base_causal --models GRU XGBoost --tag learner_causal              --datasets xuetangx --out "$V2_OUT/learner_split" --baseline-dir "$ROOT/outputs/baselines_learner"       && "$PYTHON" by_courses.py --datasets xuetangx )
+}
+
 v2batch4() {
     v2batch V2_4_causal "$(v2_models BATCH_4_CAUSAL)"
     v2batch V2_4_learner "$(v2_models BATCH_4_LEARNER)" no learner
@@ -308,6 +347,8 @@ case "$COMMAND" in
     V2_6) v2batch6 ;;
     V2_7) v2batch7 ;;
     V2_67) v2batch6; v2batch7 ;;
+    V2_8) v2batch8 ;;
+    v2tables8) v2tables8 ;;
     V2_ALL) v2batch1; v2batch2; v2batch3; v2batch4 ;;
     v2tables) v2tables ;;
     smoke) smoke ;;

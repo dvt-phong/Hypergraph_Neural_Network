@@ -127,6 +127,8 @@ def check_features(model, inputs, data, s):
         blocks = [x[course == course[i]].mean(0), x[others].mean(0) if len(others) else zero]
         if s["model"] == "c4" and s["use_xtilde"]:
             blocks.append(np.mean([x[course == course[j]].mean(0) for j in others], axis=0) if len(others) else zero)
+        if s["model"] == "c4" and s["use_std"]:
+            blocks.append(x[course == course[i]].std(0))
         expected = np.concatenate(blocks + [np.array([float(len(others) == 0)], dtype=np.float32)])
         if not np.allclose(fixed[i], expected, atol=1e-4):
             raise SystemExit(f"check {s['model']}: input blocks of enrollment {i} differ from the direct computation")
@@ -136,7 +138,7 @@ def check_features(model, inputs, data, s):
 
 def run(dataset, model_name, seed, s, device, out, split_kind):
     started = time.perf_counter()
-    data = load_v2(dataset, seed, split_kind)
+    data = load_v2(dataset, seed, split_kind, s["rewire"])
     graph = Hypergraph("course", data).to(device)
     set_seed(seed)
 
@@ -168,7 +170,10 @@ def run(dataset, model_name, seed, s, device, out, split_kind):
                  f"{data['num_users']:,} learners, {data['num_courses']} courses, "
                  f"train/val/test = {len(labels['train']):,}/{len(labels['validation']):,}/{len(labels['test']):,} "
                  f"({split_kind} split), {sum(p.numel() for p in model.parameters()):,} parameters"
-                 + (f", {len(inputs['pair_target']):,} learner pairs" if "pair_target" in inputs else ""))
+                 + (f", {len(inputs['pair_target']):,} learner pairs" if "pair_target" in inputs else "")
+                 + (f", memberships rewired ({s['rewire']}): course changed for "
+                    f"{np.mean(data['course_index'] != data['true_course_index']):.3f} of the enrollments"
+                    if s["rewire"] else ""))
 
     best = {"auc": -1.0, "epoch": 0, "state": None}
     stale = 0
@@ -204,7 +209,7 @@ def run(dataset, model_name, seed, s, device, out, split_kind):
             break
 
     model.load_state_dict(best["state"])
-    courses = data["course_index"]
+    courses = data["true_course_index"]                                  # the real course, also for rewired runs
     scores = {}
     for split in ("validation", "test"):
         probabilities = predict(model, inputs, index[split])

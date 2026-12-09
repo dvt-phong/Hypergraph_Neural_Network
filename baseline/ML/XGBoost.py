@@ -5,6 +5,9 @@
 #   python baseline/ML/XGBoost.py --with-course --output-dir outputs/baselines/XGBoost_course   (B2: X + one-hot course id)
 #   python baseline/ML/XGBoost.py --group-stats course user object --output-dir outputs/baselines/XGBoost_group
 #       (B3: X + the mean of X over the node's Course / User / Object hyperedges of hypergraph.npz)
+#   python baseline/ML/XGBoost.py --context c4 --output-dir outputs/baselines/XGBoost_C4
+#       (task 5 of 2026-12-09: the exact input of C4 in src/hgsdp_v2/models.py,
+#        [x ‖ x̄_e ‖ x̄_{v,−e} ‖ x̃_{v,−e} ‖ flag], so XGBoost gets the same information as M5_base)
 #
 # Input: X59 of the main model M (data/processed/simple/x59_s{seed}.npz, written by
 # src/3_features.py): same features and same train / validation / test as M for every seed.
@@ -77,12 +80,42 @@ def group_statistics(x_all, hypergraph_path, families):
     return np.hstack(blocks)
 
 
+# Input blocks of C4 (src/hgsdp_v2/models.py), every enrollment, numpy / scipy only:
+#   x̄_e       mean x of the course, the enrollment itself included
+#   x̄_{v,−e}  mean x of the learner's other enrollments (0 if none)
+#   x̃_{v,−e}  mean over the learner's other enrollments e' of x̄_e' (0 if none)
+#   flag       1 if the learner has no other enrollment
+# The same blocks as C4 (X z-scored, so 0 = the train mean); every enrollment of every split is used, features only.
+def c4_context(x_all, user_id, course_id):
+    n = len(x_all)
+    _, user = np.unique(user_id, return_inverse=True)
+    _, course = np.unique(course_id, return_inverse=True)
+    rows = np.arange(n)
+    by_course = sp.csr_matrix((np.ones(n), (rows, course)))
+    by_user = sp.csr_matrix((np.ones(n), (rows, user)))
+    course_size = np.asarray(by_course.sum(axis=0)).ravel()
+    course_mean = ((by_course.T @ x_all) / course_size[:, None])[course]
+    others = np.asarray(by_user.sum(axis=0)).ravel()[user] - 1
+    alone = others == 0
+
+    def other_mean(values):
+        mean = ((by_user.T @ values)[user] - values) / np.maximum(others, 1)[:, None]
+        mean[alone] = 0.0
+        return mean
+
+    blocks = [course_mean, other_mean(x_all), other_mean(course_mean), alone[:, None].astype(np.float64)]
+    log("context", f"C4 blocks: {n:,} enrollments, {int(alone.sum()):,} of learners with one enrollment")
+    return np.hstack(blocks).astype(np.float32)
+
+
 # X, label and enroll_id of train / validation / test of one seed.
 # with_course: X is followed by a one-hot of the course id (B2), the course context the hypergraph gives M.
 # group_stats: X is followed by the group statistics of these families (B3).
-def load_splits(x_dir, x_name, seed, with_course=False, group_stats=()):
+def load_splits(x_dir, x_name, seed, with_course=False, group_stats=(), context=None):
     data = np.load(Path(x_dir) / f"{x_name}_s{seed}.npz")
     x_all = data["X"].astype(np.float32)
+    if context == "c4":
+        x_all = np.hstack([x_all, c4_context(x_all.astype(np.float64), data["user_id"], data["course_id"])])
     if group_stats:
         x_all = np.hstack([x_all, group_statistics(x_all, Path(x_dir) / "hypergraph.npz", group_stats)])
     if with_course:
@@ -217,10 +250,12 @@ if __name__ == "__main__":
     parser.add_argument("--with-course", action="store_true", help="append a one-hot of the course id to X (B2)")
     parser.add_argument("--group-stats", nargs="+", choices=FAMILIES, default=[],
                         help="append the mean of X over the node's hyperedges of these families (B3)")
+    parser.add_argument("--context", choices=("c4",), help="append the C4 input blocks of src/hgsdp_v2 (task 5)")
     arguments = parser.parse_args()
 
     for seed in arguments.seeds:
-        splits = load_splits(arguments.x_dir, arguments.x_name, seed, arguments.with_course, tuple(arguments.group_stats))
+        splits = load_splits(arguments.x_dir, arguments.x_name, seed, arguments.with_course, tuple(arguments.group_stats),
+                             arguments.context)
         counts = []
         for name in SPLITS:
             counts.append(f"{name}={len(splits[name]['y']):,}")
@@ -230,5 +265,7 @@ if __name__ == "__main__":
             model_name += "+group(" + ",".join(arguments.group_stats) + ")"
         if arguments.with_course:
             model_name += "+course"
+        if arguments.context:
+            model_name += "+" + arguments.context.upper()
         run_one_seed(seed, splits, Path(arguments.output_dir), model_name)
     log("done", f"results and predictions in {arguments.output_dir}")

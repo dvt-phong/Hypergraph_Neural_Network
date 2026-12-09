@@ -24,13 +24,14 @@ import settings
 from metrics import all_metrics
 
 MAIN_MODELS = ("M0", "M1", "M2", "M3", "M4", "M5_base", "M5", "C1", "C2", "C3",
-               "C4", "C4_nox", "M5_relu", "M5_base_causal", "C3_causal") + tuple(settings.ABLATION)
+               "C4", "C4_nox", "M5_relu", "M5_base_causal", "C3_causal") + tuple(settings.ABLATION) +               ("M5_base_rwC", "M5_base_rwU", "M5_base_long", "C4_long", "C4_std_long")             # batch 8
 CANDIDATES = ("M0", "M1", "M2", "M3", "M4", "M5_base", "M5")             # for "best"
 PAIRS = ("M1:M0", "M2:M1", "M3:M1", "M4:M2", "M5_base:M0", "M5_base:C3", "M5:M5_base", "M5:M0", "M5:C3",
          "best:C1", "best:C2",
          # batch 5
          "C4:M5_base", "C4_nox:C3", "C4:C4_nox", "M5_relu:M5_base",
-         "M5_base_causal:M0", "M5_base_causal:C3_causal", "M5_base_causal:M5_base", "C3_causal:C3") +         tuple(f"M5_base:{m}" for m in settings.ABLATION)                    # batch 6
+         "M5_base_causal:M0", "M5_base_causal:C3_causal", "M5_base_causal:M5_base", "C3_causal:C3") +         tuple(f"M5_base:{m}" for m in settings.ABLATION) +         ("M5_base:M5_base_rwC", "M5_base:M5_base_rwU", "C4_long:M5_base_long", "M5_base_long:M5_base",
+         "C4_std_long:C4_long")                                                                      # batch 8
 # How to read a pair (column note of significance.csv).
 NOTES = {
     "C4:M5_base": "same function class; report the mean difference against the seed std, not p",
@@ -42,6 +43,11 @@ NOTES = {
     "M5_base_causal:M5_base": "cost of leaving future courses out",
     "C3_causal:C3": "cost of leaving future courses out (baseline)",
     **{f"M5_base:{m}": f"ablation {text}" for m, text in settings.ABLATION.items()},
+    "M5_base:M5_base_rwC": "real vs rewired courses: > 0 means the course structure carries information",
+    "M5_base:M5_base_rwU": "real vs rewired learners: > 0 means the learner structure carries information",
+    "C4_long:M5_base_long": "same function class, both run to convergence (5000 epochs)",
+    "M5_base_long:M5_base": "did M5_base stop too early at 1000 epochs",
+    "C4_std_long:C4_long": "task 11: std_e worth M7 only if Δ ≥ +0.002 and significant",
 }
 METRICS = ("auc", "aupr", "precision", "recall", "f1", "within_course_auc", "n_unique_prob")
 COURSE_INDEX = {}
@@ -187,12 +193,13 @@ def sensitivity_rows(out):
     return rows
 
 
-# Batch 6: each ablation of M5_base against M5_base (delta = ablation − M5_base, negative = the part helps).
+# Batch 6: each ablation of M5_base against M5_base (delta = ablation − M5_base, negative = the part helps), then
+# the variants of settings.ABLATION_EXTRA already run in other batches (causal, ReLU, attention + SupCon, rewiring).
 def ablation_rows(out):
     rows = []
     for dataset in settings.DATASETS:
         full = seed_metrics(out, dataset, "M5_base")
-        for model, text in settings.ABLATION.items():
+        for model, text in dict(settings.ABLATION, **settings.ABLATION_EXTRA).items():
             found = seed_metrics(out, dataset, model)
             if found is None:
                 continue
@@ -212,7 +219,8 @@ def ablation_rows(out):
 def robustness_rows(out):
     rows = []
     learner_out = out / settings.LEARNER_SPLIT
-    checks = [("learner split", "M0" if m == "M0v2" else m, out, m, learner_out) for m in settings.BATCH_4_LEARNER]
+    learner_models = dict.fromkeys(settings.BATCH_4_LEARNER + settings.BATCH_8_LEARNER)
+    checks = [("learner split", "M0" if m == "M0v2" else m, out, m, learner_out) for m in learner_models]
     checks += [("causal context", m.replace("_causal", ""), out, m, out) for m in settings.CAUSAL_MODELS]
     for dataset in settings.DATASETS:
         for check, base, base_out, variant, variant_out in checks:

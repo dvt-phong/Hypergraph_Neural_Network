@@ -200,12 +200,15 @@ class C3(nn.Module):
 #   x̄_{v,−e} mean x of the learner's other courses (course e left out)
 #   x̃_{v,−e} mean over the learner's other courses e' of x̄_e'   (dropped in C4_nox)
 #   flag      1 if the learner has no other course (then both learner blocks are 0; M5_base uses p_empty)
+#   s_e       (use_std, C4_std) std of x in the course, the enrollment itself included (task 11 of 2026-12-09):
+#             a second moment of the course, which no linear encoder + mean can give
 # Head exactly as M5_base: Linear -> ReLU -> Dropout -> Linear.
 class C4(nn.Module):
     def __init__(self, input_dim, s, data):
         super().__init__()
         self.use_xtilde = s["use_xtilde"]
-        blocks = 4 if self.use_xtilde else 3
+        self.use_std = s["use_std"]
+        blocks = (4 if self.use_xtilde else 3) + (1 if self.use_std else 0)
         d = s["hidden_dim"]
         self.head = nn.Sequential(nn.Linear(blocks * input_dim + 1, d), nn.ReLU(), nn.Dropout(s["dropout"]), nn.Linear(d, 1))
         self.fixed = None                                                # fixed, computed at the first forward
@@ -218,6 +221,9 @@ class C4(nn.Module):
         parts = [course_mean, other_mean]
         if self.use_xtilde:
             parts.append(other_courses_mean(course_mean, inputs, causal=False)[0])
+        if self.use_std:
+            square_mean = group_mean(x * x, inputs["course"], inputs["num_courses"])[inputs["course"]]
+            parts.append((square_mean - course_mean ** 2).clamp(min=0).sqrt())   # population std (ddof 0)
         return torch.cat(parts + [alone.float()], dim=1)
 
     def forward(self, inputs):
