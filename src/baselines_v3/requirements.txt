@@ -1,0 +1,3 @@
+-r ../hgsdp_v3/requirements.txt
+scipy>=1.13
+xgboost>=2.1
