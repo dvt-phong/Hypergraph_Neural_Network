@@ -28,6 +28,9 @@ SEEDS="${SEEDS:-1 11 111 1111 11111}"
 PY="${PY:-python}"
 case "$PY" in */*) PY="$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY")";; esac   # đường dẫn tuyệt đối (có cd bên dưới)
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+# DGL (conda dglteam) tìm libcusparse.so.11... của cudatoolkit trong <env>/lib
+case "$PY" in */bin/*) ENV_LIB="$(dirname "$(dirname "$PY")")/lib";; *) ENV_LIB="${CONDA_PREFIX:-/nonexistent}/lib";; esac
+[ -e "$ENV_LIB/libcusparse.so.11" ] && export LD_LIBRARY_PATH="$ENV_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 CLONE="$HERE/code"
 ENC="$ROOT/data/processed/enc/"
 

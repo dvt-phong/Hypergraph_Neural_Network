@@ -2,9 +2,12 @@
 #   conda create -n enc python=3.8 -y && conda activate enc
 #   pip install -r baseline/CoNHD/requirements.txt
 #   conda install -c dglteam dgl-cuda11.3=0.9.0 --no-deps -y
+#   conda install -c conda-forge cudatoolkit=11.3 --no-deps -y   # libcusparse.so.11... cho DGL
 # torch 1.12.1 + cu113 và DGL 0.9.0 như install.sh của CoNHD; không cần PyG (cả hai train.py chỉ dùng DGL).
 # DGL cài bằng kênh conda dglteam vì data.dgl.ai (nguồn pip của DGL) không truy cập được;
 # --no-deps để conda không đổi numpy/scipy đã cài bằng pip (phụ thuộc của DGL có sẵn ở dưới).
+# DGL bản conda dùng thư viện CUDA của gói cudatoolkit (torch pip mang CUDA riêng, DGL không thấy);
+# run_conhd.sh / run_whatsnet.sh tự thêm <env>/lib vào LD_LIBRARY_PATH.
 --extra-index-url https://download.pytorch.org/whl/cu113
 torch==1.12.1+cu113
 numpy==1.23.5
