@@ -19,9 +19,13 @@ dist/
 !/baseline/ML/
 !/baseline/CA-TFHN/
 !/baseline/MST-GCN/
+!/baseline/CoNHD/
+!/baseline/WHATsNet/
 /baseline/CFIN/dropout_prediction/
 /baseline/CA-TFHN/code/
 /baseline/MST-GCN/code/
+/baseline/CoNHD/code/
+/baseline/WHATsNet/code/
 /baseline/CFIN/dropout_prediction_orig/
 /baseline/CA-TFHN/code_orig/
 /baseline/MST-GCN/code_orig/

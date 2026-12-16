@@ -1,0 +1,298 @@
+diff --git a/model/CoNHD_GD.py b/model/CoNHD_GD.py
+index 9bc7eca..bb33517 100644
+--- a/model/CoNHD_GD.py
++++ b/model/CoNHD_GD.py
+@@ -447,30 +447,33 @@ class CoNHDScorer(nn.Module):
+         
+         self.predict_layer = FC(co_rep_dim, dim_hidden, num_classes, num_layers)
+         
+-    def message_func(self, edges): 
+-        return {'v': edges.data['co_feat'], 'label': edges.data['label'].long(), 'src': edges.src['_ID'], 'dst': edges.dst['_ID']}
+-    
+-    def reduce_func(self, nodes): 
++    def message_func(self, edges):
++        # (HG-SDP baseline) also send the edge id = index of the (learner, course) pair
++        return {'v': edges.data['co_feat'], 'label': edges.data['label'].long(), 'src': edges.src['_ID'], 'dst': edges.dst['_ID'], 'pair': edges.data['_ID']}
++
++    def reduce_func(self, nodes):
+         L = nodes.mailbox['label']
+         v = nodes.mailbox['v']
+         src = nodes.mailbox['src']
+         dst = nodes.mailbox['dst']
+-        
++
+         v = self.predict_layer(v)
+ 
+         self.output.append(v.reshape(-1, self.num_classes))
+         self.labels.append(L.reshape(-1))
+         self.node_indexes.append(src.reshape(-1))
+         self.hedge_indexes.append(dst.reshape(-1))
++        self.pair_indexes.append(nodes.mailbox['pair'].reshape(-1))
+ 
+         return {}
+ 
+-    def forward(self, g, co_feat, co_eid): 
++    def forward(self, g, co_feat, co_eid):
+         self.output = []
+         self.labels = []
+         self.node_indexes = []
+         self.hedge_indexes = []
+-        
++        self.pair_indexes = []
++
+         with g.local_scope(): 
+             eid2idx = dict(zip(co_eid.detach().cpu().numpy(), np.arange(co_eid.shape[0])))
+             co_idx = list(map(lambda x: eid2idx[x], g.edges['in'].data['_ID'].detach().cpu().numpy()))
+@@ -482,9 +485,10 @@ class CoNHDScorer(nn.Module):
+         labels = torch.cat(self.labels, dim=0)
+         node_indexes = torch.cat(self.node_indexes, dim=0)
+         hedge_indexes = torch.cat(self.hedge_indexes, dim=0)
++        self.pairs = torch.cat(self.pair_indexes, dim=0)  # (HG-SDP baseline) read by train.py
+ 
+         return output, labels, node_indexes, hedge_indexes
+-    
++
+ 
+ # ============================ CoNHDDiffScorer ===============================
+ class CoNHDDiffScorer(nn.Module): 
+diff --git a/train.py b/train.py
+index cbbebbd..304459a 100644
+--- a/train.py
++++ b/train.py
+@@ -10,6 +10,7 @@ import time
+ import dgl
+ from scipy.sparse import vstack as s_vstack
+ from sklearn.preprocessing import StandardScaler
++from sklearn.metrics import roc_auc_score
+ 
+ from utils import args_parser
+ from utils import metric
+@@ -22,6 +23,7 @@ from model.CoNHD_GD import CoNHD_GD, CoNHD_GD_Layer, CoNHDScorer
+ from model.CoNHD_ADMM import CoNHD_ADMM, CoNHD_ADMM_Layer
+ 
+ def run_epoch(args, data, dataloader, initembedder, embedder, scorer, optim, scheduler, loss_fn, opt="train"):
++    total_enroll = []
+     total_pred = []
+     total_label = []
+     num_data = 0
+@@ -41,8 +43,8 @@ def run_epoch(args, data, dataloader, initembedder, embedder, scorer, optim, sch
+         batchcount += 1
+         # Get Embedding
+         if args.embedder == "CoNHD_GD" or args.embedder == "CoNHD_ADMM": 
+-            v_feat = initembedder(input_nodes['node'].to(device))
+-            co_feat, co_eid = embedder(blocks[(len(blocks)//2):], v_feat)
++            # (HG-SDP baseline) co-representation of pair (v, e) starts from x_{v,e}, no node features
++            co_feat, co_eid = embedder.fit_diffusion(blocks[(len(blocks)//2):])
+         else:
+             v_feat = initembedder(input_nodes['node'].to(device))
+             e_feat = data.e_feat[input_nodes['edge']].to(device)
+@@ -59,6 +61,13 @@ def run_epoch(args, data, dataloader, initembedder, embedder, scorer, optim, sch
+                 predictions, nodelabels, _, _ = scorer(blocks[-1], co_feat, co_eid)
+             else: 
+                 predictions, nodelabels, _, _ = scorer(blocks[-1], v, e)
++        # (HG-SDP baseline) keep only the pairs of this split (train / valid / test)
++        pairs = scorer.pairs
++        keep = pair_split[pairs] == SPLIT[opt]
++        predictions, nodelabels = predictions[keep], nodelabels[keep]
++        total_enroll.append(pair_enroll[pairs[keep]])
++        if predictions.shape[0] == 0:
++            continue
+         total_pred.append(predictions.detach())
+         total_label.append(nodelabels.detach())
+         
+@@ -85,9 +94,10 @@ def run_epoch(args, data, dataloader, initembedder, embedder, scorer, optim, sch
+     
+     print("Time : ", time.time() - ts)
+     
+-    return total_pred, total_label, total_loss / num_data, initembedder, embedder, scorer, optim, scheduler
++    return total_pred, total_label, total_loss / num_data, initembedder, embedder, scorer, optim, scheduler, total_enroll
+ 
+-def run_test_epoch(args, data, testdataloader, initembedder, embedder, scorer, loss_fn):
++def run_test_epoch(args, data, testdataloader, initembedder, embedder, scorer, loss_fn, opt="test"):
++    total_enroll = []
+     total_pred = []
+     total_label = []
+     num_data = 0
+@@ -107,8 +117,8 @@ def run_test_epoch(args, data, testdataloader, initembedder, embedder, scorer, l
+         batchcount += 1
+         # Get Embedding
+         if args.embedder == "CoNHD_GD" or args.embedder == "CoNHD_ADMM": 
+-            v_feat = initembedder(input_nodes['node'].to(device))
+-            co_feat, co_eid = embedder(blocks[(len(blocks)//2):], v_feat)
++            # (HG-SDP baseline) co-representation of pair (v, e) starts from x_{v,e}, no node features
++            co_feat, co_eid = embedder.fit_diffusion(blocks[(len(blocks)//2):])
+         else:
+             v_feat = initembedder(input_nodes['node'].to(device))
+             e_feat = data.e_feat[input_nodes['edge']].to(device)
+@@ -125,6 +135,13 @@ def run_test_epoch(args, data, testdataloader, initembedder, embedder, scorer, l
+                 predictions, nodelabels, _, _ = scorer(blocks[-1], co_feat, co_eid)
+             else: 
+                 predictions, nodelabels, _, _ = scorer(blocks[-1], v, e)
++        # (HG-SDP baseline) keep only the pairs of this split (train / valid / test)
++        pairs = scorer.pairs
++        keep = pair_split[pairs] == SPLIT[opt]
++        predictions, nodelabels = predictions[keep], nodelabels[keep]
++        total_enroll.append(pair_enroll[pairs[keep]])
++        if predictions.shape[0] == 0:
++            continue
+         total_pred.append(predictions.detach())
+         pred_cls = torch.argmax(predictions, dim=1)
+         total_label.append(nodelabels.detach())
+@@ -134,7 +151,7 @@ def run_test_epoch(args, data, testdataloader, initembedder, embedder, scorer, l
+ 
+         total_loss += (loss.item() * predictions.shape[0])
+         
+-    return total_pred, total_label, total_loss / num_data, initembedder, embedder, scorer
++    return total_pred, total_label, total_loss / num_data, initembedder, embedder, scorer, total_enroll
+ 
+ # Make Output Directory --------------------------------------------------------------------------------------------------------------
+ args = args_parser.parse_args()
+@@ -215,10 +232,12 @@ else:
+             
+ # Data -----------------------------------------------------------------------------
+ data = dl.Hypergraph(args)
+-train_data = data.get_data(0)
+-valid_data = data.get_data(1)
++# (HG-SDP baseline) the split is by (learner, course) pair, so every course holds train, valid and test
++# pairs: every loader goes over all courses and run_epoch keeps the pairs of its split (pair_split.npy)
++train_data = torch.arange(data.numhedges)
++valid_data = torch.arange(data.numhedges)
+ if args.evaltype == "test":
+-    test_data = data.get_data(2)
++    test_data = torch.arange(data.numhedges)
+ ls = [{('node', 'in', 'edge'): args.node_sampling, ('edge', 'con', 'node'): args.hedge_sampling}] * (args.num_layers * 2) + \
+     [{('node', 'in', 'edge'): -1, ('edge', 'con', 'node'): -1}]  # do not sample the last layer (node-hedge pairs)
+ full_ls = [{('node', 'in', 'edge'): -1, ('edge', 'con', 'node'): -1}] * (args.num_layers * 2 + 1)
+@@ -227,6 +246,17 @@ if data.weight_flag:
+ else:
+     g = dl.gen_DGLGraph(data.hedge2node, data.hedge2nodepos)
+ 
++# (HG-SDP baseline) pair features x_{v,e} on the edges; edge id = row of the pair_*.npy files
++pair_dir = args.data_inputdir + args.task_type + "/" + args.dataset_name + "/"
++pair_x = torch.tensor(np.load(pair_dir + "pair_x.npy"), dtype=torch.float32)
++assert pair_x.shape[0] == g.num_edges('in')
++assert (g.edges['in'].data['label'].long().numpy() == np.load(pair_dir + "pair_label.npy")).all()
++g.edges['in'].data['origin_feat'] = pair_x
++g.edges['con'].data['origin_feat'] = pair_x
++pair_split = torch.tensor(np.load(pair_dir + "pair_split.npy")).long().to(device)
++pair_enroll = torch.tensor(np.load(pair_dir + "pair_enroll.npy")).long().to(device)
++SPLIT = {"train": 0, "valid": 1, "test": 2}
++
+ fullsampler = HypergraphNeighborSampler(full_ls)
+ sampler = HypergraphNeighborSampler(ls)
+ 
+@@ -258,25 +288,10 @@ args.input_edim = data.e_feat.size(1)
+ args.order_dim = data.order_dim
+ 
+ # init embedder
+-args.input_vdim = args.init_feat_dim
+-init_feat_fname = f'{args.feature_inputdir}{args.task_type}/{args.init_feat_type}/{args.dataset_name}_dim_{args.init_feat_dim}.npy'
+-feat_origin_index_fname = f'{args.feature_inputdir}{args.task_type}/{args.init_feat_type}/{args.dataset_name}_dim_{args.init_feat_dim}_origin_index.txt'
+-node_list = np.arange(data.numnodes).astype('int')
+-print("load exist init features: ")
+-print(init_feat_fname, flush=True)
+-A = np.load(init_feat_fname)
+-# Sort feature matrix according to node indexes
+-with open(feat_origin_index_fname, 'r') as f: 
+-    feat_origin_indexes = f.readlines()
+-    feat_origin_indexes = dict(zip([index.strip() for index in feat_origin_indexes], list(np.arange(len(feat_origin_indexes)))))
+-sort_indexes = np.array([feat_origin_indexes[data.node_orgindex[i]] for i in range(data.numnodes)])
+-A = A[sort_indexes, :]
+-# feature transform
+-A = StandardScaler().fit_transform(A)  ##
+-A = A.astype('float32')
+-A = torch.tensor(A).to(device)
+-initembedder = Wrap_Embedding(data.numnodes, args.input_vdim, scale_grad_by_freq=False, padding_idx=0, sparse=False)
+-initembedder.weight = nn.Parameter(A)
++# (HG-SDP baseline) no node features: fit_diffusion starts from the pair features, so the node
++# embedder of the original (random-walk features) is replaced by a placeholder without parameters
++args.input_vdim = pair_x.shape[1]
++initembedder = nn.Identity()
+ 
+ print("Model:", args.embedder)
+ # model init
+@@ -396,7 +411,7 @@ for epoch in tqdm(range(epoch_start, args.epochs + 1), desc='Epoch'): # tqdm
+     with open(outputdir + "log_train.txt", "+a") as f:
+         f.write(time.strftime('%Y-%m-%d %H:%M:%S, ',time.localtime(time.time())))
+         f.write("Start training epoch: %d\n" % (epoch))
+-    total_pred, total_label, train_loss, initembedder, embedder, scorer, optim, scheduler = run_epoch(args, data, dataloader, initembedder, embedder, scorer, optim, scheduler, loss_fn, opt="train")
++    total_pred, total_label, train_loss, initembedder, embedder, scorer, optim, scheduler, _ = run_epoch(args, data, dataloader, initembedder, embedder, scorer, optim, scheduler, loss_fn, opt="train")
+     with open(outputdir + "log_train.txt", "+a") as f:
+         f.write(time.strftime('%Y-%m-%d %H:%M:%S, ',time.localtime(time.time())))
+         f.write("End training epoch: %d\n" % (epoch))
+@@ -418,12 +433,15 @@ for epoch in tqdm(range(epoch_start, args.epochs + 1), desc='Epoch'): # tqdm
+         scorer.eval()
+         
+         with torch.no_grad():
+-            total_pred, total_label, eval_loss, initembedder, embedder, scorer, optim, scheduler = run_epoch(args, data, validdataloader, initembedder, embedder, scorer, optim, scheduler, loss_fn, opt="valid")
++            total_pred, total_label, eval_loss, initembedder, embedder, scorer, optim, scheduler, _ = run_epoch(args, data, validdataloader, initembedder, embedder, scorer, optim, scheduler, loss_fn, opt="valid")
+         # Calculate Accuracy & Epoch Loss
+         total_label = torch.cat(total_label, dim=0)
+         total_pred = torch.cat(total_pred)
+         pred_cls = torch.argmax(total_pred, dim=1)
+         eval_acc = torch.eq(pred_cls, total_label).sum().item() / len(total_label)
++        # (HG-SDP baseline) model selection by validation AUC, as for every other baseline
++        eval_acc = roc_auc_score(total_label.cpu().numpy(), torch.softmax(total_pred, 1)[:, 1].cpu().numpy())
++        print("%d epoch: validation AUC %.4f" % (epoch, eval_acc), flush=True)
+         y_test = total_label.cpu().numpy()
+         pred = pred_cls.cpu().numpy()
+         confusion, accuracy, precision, recall, f1 = metric.get_clf_eval(y_test, pred, avg='micro', outputdim=args.output_dim)
+@@ -489,7 +507,7 @@ if args.evaltype == "test":
+     with open(outputdir + "log_test_micro.txt", "+a") as f:
+         f.write(time.strftime('%Y-%m-%d %H:%M:%S, start testing\n',time.localtime(time.time())))
+     with torch.no_grad():
+-        total_pred, total_label, test_loss, initembedder, embedder, scorer = run_test_epoch(args, data, testdataloader, initembedder, embedder, scorer, loss_fn)
++        total_pred, total_label, test_loss, initembedder, embedder, scorer, total_enroll = run_test_epoch(args, data, testdataloader, initembedder, embedder, scorer, loss_fn)
+     with open(outputdir + "log_test_micro.txt", "+a") as f:
+         f.write(time.strftime('%Y-%m-%d %H:%M:%S, end testing\n',time.localtime(time.time())))
+     # Calculate Accuracy & Epoch Loss
+@@ -497,6 +515,15 @@ if args.evaltype == "test":
+     total_pred = torch.cat(total_pred)
+     pred_cls = torch.argmax(total_pred, dim=1)
+     eval_acc = torch.eq(pred_cls, total_label).sum().item() / len(total_label)
++    # (HG-SDP baseline) test predictions for compare.py: enroll_id, label, prob of dropout
++    prob = torch.softmax(total_pred, 1)[:, 1].cpu().numpy()
++    enroll = torch.cat(total_enroll).cpu().numpy()
++    print("Test AUC %.4f on %d pairs" % (roc_auc_score(total_label.cpu().numpy(), prob), len(prob)), flush=True)
++    os.makedirs(os.path.dirname(os.path.abspath(args.out_csv)), exist_ok=True)
++    with open(args.out_csv, "w") as f:
++        f.write("enroll_id,label,prob\n")
++        for e_id, label, p in zip(enroll, total_label.cpu().numpy(), prob):
++            f.write("%d,%d,%.8f\n" % (e_id, label, p))
+     y_test = total_label.cpu().numpy()
+     pred = pred_cls.cpu().numpy()
+     confusion, accuracy, precision, recall, f1 = metric.get_clf_eval(y_test, pred, avg='micro', outputdim=args.output_dim)
+diff --git a/utils/args_parser.py b/utils/args_parser.py
+index 281c958..65d7eb1 100644
+--- a/utils/args_parser.py
++++ b/utils/args_parser.py
+@@ -22,6 +22,7 @@ def parse_args():
+     parser.add_argument('--input_vfeat_dropout', default=0, type=float)
+     parser.add_argument('--valid_epoch', default=5, type=int)
+     parser.add_argument('--save_best_epoch', action='store_true')
++    parser.add_argument('--out_csv', default='test_predictions.csv', type=str)  # (HG-SDP baseline)
+ 
+     # data parameter
+     parser.add_argument('--data_inputdir', default='dataset/', type=str)
+diff --git a/utils/data_load.py b/utils/data_load.py
+index 8db20ce..9c859ac 100644
+--- a/utils/data_load.py
++++ b/utils/data_load.py
+@@ -359,13 +359,13 @@ class Hypergraph:
+                 for vorder in self.hedge2nodePE[hidx]:
+                     assert len(vorder) == len(args.vorder_input)
+             # node2hedgePE
++            # (HG-SDP baseline) same result as the original double loop, with a position lookup:
++            # the scan over every hyperedge member is O(sum |e|^2), 3.3e8 steps on XuetangX
++            position = [{_v: vorder for vorder, _v in enumerate(hedge)} for hedge in self.hedge2node]
+             for vidx, node in enumerate(self.node2hedge):
+                 orders = []
+                 for hidx in node:
+-                    for vorder,_v in enumerate(self.hedge2node[hidx]):
+-                        if _v == vidx:
+-                            orders.append(self.hedge2nodePE[hidx][vorder])
+-                            break
++                    orders.append(self.hedge2nodePE[hidx][position[hidx][vidx]])
+                 self.node2hedgePE[vidx] = orders
+             # check
+             assert len(self.node2hedgePE) == self.numnodes

@@ -13,7 +13,7 @@ OURS = "HG-SDP"
 BASELINES = ["KNN", "DT", "AdaBoost", "SVM", "LR", "GBDT", "XGBoost", "LSTM", "GRU", "CNN", "CNN-RNN"]
 
 # code của tác giả, chạy bằng script trong thư mục baseline/
-AUTHOR_MODELS = ["CFIN", "MST-GCN", "CA-TFHN"]
+AUTHOR_MODELS = ["CFIN", "MST-GCN", "CA-TFHN", "CoNHD", "WHATsNet"]
 AUTHOR_OUTPUT = {"xuetangx": ROOT / "outputs/baselines", "oulad": ROOT / "outputs/oulad/baselines"}[DATASET]
 
 
