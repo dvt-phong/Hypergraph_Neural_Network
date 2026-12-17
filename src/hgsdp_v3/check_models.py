@@ -1,7 +1,7 @@
 import torch
 
 from data import load_data
-from model import HGSDP, attention_pool, attention_pool_others
+from model import HGSDP, HGSDPCausal, attention_pool, attention_pool_others, group_mean
 from train import DEVICE, DROPOUT, HIDDEN_DIM, MODELS
 
 torch.manual_seed(0)
@@ -50,4 +50,42 @@ for name, model_class in MODELS.items():
     bad = [p for p, w in model.named_parameters() if w.grad is not None and not torch.isfinite(w.grad).all()]
     assert not bad, f"{name}: gradient NaN/inf ở {bad}"
     print(f"2) {name}: loss={loss.item():.4f}, gradient hữu hạn")
+
+# 3) causal: p so với tính trực tiếp = trung bình r trên các khóa khác của v có start ≤ start(e),
+#    chia cho số khóa còn lại sau khi lọc; không còn khóa nào thì p_empty
+torch.manual_seed(1)
+causal = HGSDPCausal(x.shape[1], HIDDEN_DIM, DROPOUT).to(DEVICE).eval()
+with torch.no_grad():
+    # p_empty = 7 để không lẫn với p = 0
+    causal.p_empty.fill_(7.0)
+    h = causal.encoder(x)
+    r = torch.cat([h, group_mean(h, course)[course]], dim=1)
+    p = causal.learner_context(r, course, user)
+
+start = causal.start[course]
+n = torch.bincount(user)[user]
+index = torch.arange(len(user), device=DEVICE)
+cases = {"không bị lọc": 0, "bị lọc bớt": 0, "lọc hết -> p_empty": 0, "1 khóa -> p_empty": 0}
+torch.manual_seed(0)
+for i in torch.randperm(len(user))[:500].tolist():
+    # các khóa khác của cùng người học, rồi chỉ giữ start ≤ start(e)
+    others = (user == user[i]) & (index != i)
+    kept = others & (start <= start[i])
+    if kept.any():
+        expected = r[kept].mean(0)
+        cases["không bị lọc" if kept.sum() == others.sum() else "bị lọc bớt"] += 1
+    else:
+        expected = causal.p_empty
+        cases["1 khóa -> p_empty" if n[i] == 1 else "lọc hết -> p_empty"] += 1
+    assert torch.allclose(p[i], expected, atol=1e-4), f"causal: p của lượt đăng ký {i} sai"
+print("3) causal đúng trên 500 lượt đăng ký:", cases)
+
+# 4) mọi khóa cùng mốc bắt đầu thì causal = HG-SDP
+torch.manual_seed(1)
+causal = HGSDPCausal(x.shape[1], HIDDEN_DIM, DROPOUT).to(DEVICE).eval()
+causal.start.zero_()
+with torch.no_grad():
+    gap = (causal(x, course, user) - logit_full).abs().max().item()
+assert gap < 1e-4, f"causal với start = 0 khác HG-SDP {gap:.2e}"
+print(f"4) causal với mọi start bằng nhau = HG-SDP (lệch {gap:.1e})")
 print("KIỂM TRA XONG")

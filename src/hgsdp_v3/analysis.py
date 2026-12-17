@@ -7,7 +7,7 @@ from sklearn.metrics import roc_auc_score
 
 from ablation import FULL, GROUPS
 from compare import read_prediction
-from data import OUTPUT, SEEDS, load_data
+from data import OUTPUT, SEEDS, course_start, load_data
 from model import attention_pool, group_max, group_mean, group_sum
 from train import DROPOUT, HIDDEN_DIM, MODELS
 
@@ -40,6 +40,13 @@ def auc_by_bucket(model):
         c = course.numpy()[node]
         aucs = [roc_auc_score(y[c == e], prob[c == e]) for e in np.unique(c) if len(np.unique(y[c == e])) == 2]
         rows.append({"model": model, "seed": seed, "group": "within-course", "share": 1.0, "auc": np.mean(aucs)})
+
+        # có khóa khác bắt đầu SAU khóa này hay không (phần causal bỏ đi)
+        start = course_start()[course].unsqueeze(1).float()
+        later = (group_max(start, user)[user] > start).squeeze(1).numpy()[node]
+        for name, keep in [("có khóa bắt đầu sau", later), ("không có khóa bắt đầu sau", ~later)]:
+            rows.append({"model": model, "seed": seed, "group": name,
+                         "share": keep.mean(), "auc": roc_auc_score(y[keep], prob[keep])})
     return rows
 
 
@@ -119,7 +126,7 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
 
     # 1) AUC theo n_v và within-course AUC, mọi mô hình
-    models = [FULL] + [m for variants in GROUPS.values() for m in variants]
+    models = list(dict.fromkeys([FULL] + [m for variants in GROUPS.values() for m in variants]))
     rows = [row for model in models for row in auc_by_bucket(model)]
     if rows:
         table = pd.DataFrame(rows).groupby(["model", "group"], sort=False).agg(

@@ -1,3 +1,4 @@
+import csv
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +39,21 @@ def load_data(seed):
     test = torch.tensor(np.flatnonzero(split == "test"))
 
     return x, y, course, user, train, val, test
+
+
+def course_start():
+    # thứ tự bắt đầu của từng khóa, đánh số khóa như load_data; số lớn hơn = bắt đầu sau, bằng nhau = cùng lúc, [số khóa]
+    courses = np.unique(np.load(str(FILES[DATASET]).format(seed=SEEDS[0]))["course_id"])
+    if DATASET == "xuetangx":
+        # ngày bắt đầu trong course_info.csv, vd 2016-11-16; course_id trùng thì lấy dòng cuối như prepare_xuetangx.py
+        with open(RAW / "xuetangx/course_info.csv", encoding="utf-8") as file:
+            start = {row["course_id"]: row["start"][:10] for row in csv.DictReader(file)}
+        keys = [start[c] for c in courses]
+    else:
+        # OULAD: kỳ trong tên khóa, vd AAA_2013J = năm 2013, B bắt đầu tháng 2, J tháng 10
+        keys = [(int(c[-5:-1]), {"B": 2, "J": 10}[c[-1]]) for c in courses]
+    order = {key: rank for rank, key in enumerate(sorted(set(keys)))}
+    return torch.tensor([order[key] for key in keys])
 
 
 def evaluate(y, prob):

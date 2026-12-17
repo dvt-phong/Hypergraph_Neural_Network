@@ -1,6 +1,8 @@
 import torch
 from torch import nn
 
+from data import course_start
+
 
 def group_sum(values, group):
     # sum_g = Σ_{i∈g} values_i
@@ -46,6 +48,26 @@ def attention_pool_others(values, score, group):
 
     # pool_i = Σ_{j≠i} β_j · values_j,  β_j = w_j / Σ_{k∈g, k≠i} w_k, [N, D]
     return (top / bottom).float()
+
+
+
+def sum_started_before(values, user, start):
+    # Σ_{j∈v, start_j ≤ start_i} values_j cho mỗi lượt đăng ký i của người học v, kể cả chính i, [N, D]
+    # mỗi cặp (người học, mốc bắt đầu) một số: key = user·S + start, đánh lại 0, 1, 2, … theo thứ tự tăng
+    S = int(start.max()) + 1
+    keys, k = torch.unique(user * S + start, return_inverse=True)
+
+    # cộng dồn theo thứ tự (người học, mốc bắt đầu), float64 vì bên dưới trừ hai số lớn
+    total = torch.cumsum(group_sum(values.double(), k), dim=0)
+
+    # first = vị trí cặp đầu tiên của cùng người học (key nhỏ nhất ≥ user·S)
+    first = torch.searchsorted(keys, keys // S * S)
+
+    # phần cộng dồn của các người học đứng trước, 0 nếu không có
+    before = torch.where((first > 0).unsqueeze(1), total[(first - 1).clamp(min=0)], 0.0)
+
+    # chỉ còn các khóa của v có start ≤ start của cặp này
+    return (total - before)[k]
 
 
 class HGSDP(nn.Module):
@@ -434,6 +456,99 @@ class HGSDPIncludeTargetEmpty(nn.Module):
 
         # n_v = 1  ->  p = p_empty
         p = torch.where(n > 1, p, self.p_empty)
+
+        # z = [h ‖ q_e ‖ p], [N, 4d]
+        z = torch.cat([h, q, p], dim=1)
+
+        # logit = W2 · Dropout(ReLU(W1·z + b1)) + b2, [N]
+        return self.head(z).squeeze(-1)
+
+
+
+class HGSDPFlag(nn.Module):
+    # Thay p bằng cờ f = 1 nếu người học có khóa khác, 0 nếu không, z = [h ‖ q_e ‖ f]
+    def __init__(self, input_dim, hidden_dim, dropout):
+        super().__init__()
+        # W0, b0: D -> d
+        self.encoder = nn.Linear(input_dim, hidden_dim)
+
+        # W1, b1: 2d + 1 -> d, rồi W2, b2: d -> 1
+        self.head = nn.Sequential(
+            nn.Linear(2 * hidden_dim + 1, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, 1),
+        )
+
+    def forward(self, x, course, user):
+        # h = x·W0 + b0, [N, d]
+        h = self.encoder(x)
+
+        # q_e = (1/|e|) · Σ_{u∈e} h_u, [N, d]
+        q = group_mean(h, course)[course]
+
+        # n_v = số khóa học của người học v, [N, 1]
+        n = torch.bincount(user)[user].unsqueeze(1)
+
+        # f = 1 nếu n_v > 1, [N, 1]
+        f = (n > 1).float()
+
+        # z = [h ‖ q_e ‖ f], [N, 2d + 1]
+        z = torch.cat([h, q, f], dim=1)
+
+        # logit = W2 · Dropout(ReLU(W1·z + b1)) + b2, [N]
+        return self.head(z).squeeze(-1)
+
+
+class HGSDPCausal(nn.Module):
+    # Causal: p chỉ lấy các khóa khác bắt đầu trước hoặc cùng lúc với khóa đang xét
+    def __init__(self, input_dim, hidden_dim, dropout):
+        super().__init__()
+        # W0, b0: D -> d
+        self.encoder = nn.Linear(input_dim, hidden_dim)
+
+        # p_empty: học được, dùng khi không còn khóa nào sau khi lọc, [2d]
+        self.p_empty = nn.Parameter(torch.zeros(2 * hidden_dim))
+
+        # W1, b1: 4d -> d, rồi W2, b2: d -> 1
+        self.head = nn.Sequential(
+            nn.Linear(4 * hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, 1),
+        )
+
+        # thứ tự bắt đầu của từng khóa, không học, [số khóa]
+        self.register_buffer("start", course_start())
+
+    def learner_context(self, r, course, user):
+        # start(e) của từng lượt đăng ký, [N]
+        start = self.start[course]
+
+        # Σ_{e'∋v, start(e') ≤ start(e)} r_{v,e'}, kể cả e, [N, 2d]
+        s = sum_started_before(r, user, start)
+
+        # m = số khóa e' ≠ e của v còn lại sau khi lọc start(e') ≤ start(e), [N, 1]
+        m = sum_started_before(torch.ones_like(r[:, :1]), user, start) - 1
+
+        # p = (s − r) / m, trung bình trên m khóa còn lại, [N, 2d]
+        p = ((s - r.double()) / m.clamp(min=1)).float()
+
+        # m = 0 (không còn khóa nào)  ->  p = p_empty
+        return torch.where(m > 0, p, self.p_empty)
+
+    def forward(self, x, course, user):
+        # h = x·W0 + b0, [N, d]
+        h = self.encoder(x)
+
+        # q_e = (1/|e|) · Σ_{u∈e} h_u, [N, d]
+        q = group_mean(h, course)[course]
+
+        # r = [h ‖ q_e], [N, 2d]
+        r = torch.cat([h, q], dim=1)
+
+        # p = trung bình r trên các khóa khác của v bắt đầu trước hoặc cùng lúc với e, [N, 2d]
+        p = self.learner_context(r, course, user)
 
         # z = [h ‖ q_e ‖ p], [N, 4d]
         z = torch.cat([h, q, p], dim=1)

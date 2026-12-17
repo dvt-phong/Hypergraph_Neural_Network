@@ -5,7 +5,7 @@ from sklearn.metrics import roc_auc_score
 from torch.nn import functional as F
 
 from data import OUTPUT, SEEDS, load_data, save_prediction
-from model import (HGSDP, HGSDPAtt, HGSDPAttCourse, HGSDPAttLearner, HGSDPIncludeTarget,
+from model import (HGSDP, HGSDPAtt, HGSDPAttCourse, HGSDPAttLearner, HGSDPCausal, HGSDPFlag, HGSDPIncludeTarget,
                    HGSDPIncludeTargetEmpty, HGSDPNoCourse, HGSDPNoEnrollment, HGSDPNoLearner)
 
 HIDDEN_DIM = 128
@@ -27,6 +27,8 @@ MODELS = {
     "HG-SDP_att": HGSDPAtt,                         # attention ở cả q_e và p
     "HG-SDP_include": HGSDPIncludeTarget,           # p = mean mọi khóa, kể cả e, không p_empty
     "HG-SDP_includeEmpty": HGSDPIncludeTargetEmpty, # p = mean mọi khóa, kể cả e, có p_empty
+    "HG-SDP_flag": HGSDPFlag,                       # z = [h ‖ q_e ‖ cờ có khóa khác]
+    "HG-SDP_causal": HGSDPCausal,                   # p chỉ từ các khóa bắt đầu trước hoặc cùng lúc
 }
 
 
