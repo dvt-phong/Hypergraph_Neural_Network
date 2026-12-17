@@ -5,7 +5,7 @@ from torch import nn
 def group_sum(values, group):
     # sum_g = Σ_{i∈g} values_i
     num_groups = int(group.max()) + 1
-    total = torch.zeros(num_groups, values.shape[1], device=values.device)
+    total = torch.zeros(num_groups, values.shape[1], dtype=values.dtype, device=values.device)
     return total.index_add(0, group, values)
 
 
@@ -13,6 +13,39 @@ def group_mean(values, group):
     # mean_g = (1/|g|) · Σ_{i∈g} values_i
     size = torch.bincount(group).unsqueeze(1)
     return group_sum(values, group) / size
+
+
+def group_max(values, group):
+    # max_g = max_{i∈g} values_i
+    num_groups = int(group.max()) + 1
+    top = torch.full((num_groups, values.shape[1]), float("-inf"), device=values.device)
+    return top.scatter_reduce(0, group.unsqueeze(1).expand_as(values), values, reduce="amax")
+
+
+def attention_pool(values, score, group):
+    # w_i = exp(s_i − max_{j∈g} s_j), trừ max để không tràn số, softmax không đổi, [N, 1]
+    w = torch.exp(score - group_max(score, group).detach()[group])
+
+    # α_i = w_i / Σ_{j∈g} w_j,  pool_g = Σ_{i∈g} α_i · values_i, [N, D]
+    return (group_sum(w * values, group) / group_sum(w, group))[group]
+
+
+def attention_pool_others(values, score, group):
+    # w_i = exp(s_i − max_{j∈g} s_j), tính bằng float64 vì bên dưới có phép trừ hai số gần bằng nhau, [N, 1]
+    w = torch.exp(score - group_max(score, group).detach()[group]).double()
+    values = values.double()
+
+    # Σ_{j∈g, j≠i} w_j · values_j = Σ_{j∈g} w_j · values_j − w_i · values_i, [N, D]
+    top = group_sum(w * values, group)[group] - w * values
+
+    # Σ_{j∈g, j≠i} w_j, [N, 1]
+    bottom = group_sum(w, group)[group] - w
+
+    # nhóm chỉ có 1 phần tử: bottom = 0, đặt bằng 1 để pool = 0 (sau đó được thay bằng p_empty)
+    bottom = torch.where(bottom > 0, bottom, 1.0)
+
+    # pool_i = Σ_{j≠i} β_j · values_j,  β_j = w_j / Σ_{k∈g, k≠i} w_k, [N, D]
+    return (top / bottom).float()
 
 
 class HGSDP(nn.Module):
@@ -126,6 +159,284 @@ class HGSDPNoCourse(nn.Module):
 
         # z = [h ‖ p], [N, 2d]
         z = torch.cat([h, p], dim=1)
+
+        # logit = W2 · Dropout(ReLU(W1·z + b1)) + b2, [N]
+        return self.head(z).squeeze(-1)
+
+
+def attention_score(input_dim, hidden_dim):
+    # s = aᵀ · tanh(W·x + b), a = 0 lúc đầu nên softmax đều, attention = mean
+    score = nn.Sequential(nn.Linear(input_dim, hidden_dim), nn.Tanh(), nn.Linear(hidden_dim, 1, bias=False))
+    nn.init.zeros_(score[2].weight)
+    return score
+
+
+class HGSDPNoEnrollment(nn.Module):
+    # Ablation: bỏ h khỏi z, giữ p như cũ (p vẫn chứa h ở các khóa khác), z = [q_e ‖ p]
+    def __init__(self, input_dim, hidden_dim, dropout):
+        super().__init__()
+        # W0, b0: D -> d
+        self.encoder = nn.Linear(input_dim, hidden_dim)
+
+        # p_empty: học được, dùng khi người học chỉ có 1 khóa, [2d]
+        self.p_empty = nn.Parameter(torch.zeros(2 * hidden_dim))
+
+        # W1, b1: 3d -> d, rồi W2, b2: d -> 1
+        self.head = nn.Sequential(
+            nn.Linear(3 * hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, 1),
+        )
+
+    def forward(self, x, course, user):
+        # h = x·W0 + b0, [N, d]
+        h = self.encoder(x)
+
+        # q_e = (1/|e|) · Σ_{u∈e} h_u, [N, d]
+        q = group_mean(h, course)[course]
+
+        # r = [h ‖ q_e], [N, 2d]
+        r = torch.cat([h, q], dim=1)
+
+        # s_v = Σ_{e'∋v} r_{v,e'}, [N, 2d]
+        s = group_sum(r, user)[user]
+
+        # n_v = số khóa học của người học v, [N, 1]
+        n = torch.bincount(user)[user].unsqueeze(1)
+
+        # p = (s_v − r) / (n_v − 1), [N, 2d]
+        p = (s - r) / (n - 1).clamp(min=1)
+
+        # n_v = 1  ->  p = p_empty
+        p = torch.where(n > 1, p, self.p_empty)
+
+        # z = [q_e ‖ p], [N, 3d]
+        z = torch.cat([q, p], dim=1)
+
+        # logit = W2 · Dropout(ReLU(W1·z + b1)) + b2, [N]
+        return self.head(z).squeeze(-1)
+
+
+class HGSDPAttCourse(nn.Module):
+    # Mean vs Attention: q_e là attention pooling trong khóa thay cho trung bình, phần còn lại như HG-SDP
+    def __init__(self, input_dim, hidden_dim, dropout):
+        super().__init__()
+        # W0, b0: D -> d
+        self.encoder = nn.Linear(input_dim, hidden_dim)
+
+        # p_empty: học được, dùng khi người học chỉ có 1 khóa, [2d]
+        self.p_empty = nn.Parameter(torch.zeros(2 * hidden_dim))
+
+        # W1, b1: 4d -> d, rồi W2, b2: d -> 1
+        self.head = nn.Sequential(
+            nn.Linear(4 * hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, 1),
+        )
+
+        # s_u = aᵀ · tanh(W_a·h_u + b_a), tạo sau cùng để các phần trên khởi tạo giống HG-SDP
+        self.course_score = attention_score(hidden_dim, hidden_dim)
+
+    def forward(self, x, course, user):
+        # h = x·W0 + b0, [N, d]
+        h = self.encoder(x)
+
+        # q_e = Σ_{u∈e} α_u · h_u,  α_u = softmax_{u∈e}(s_u), [N, d]
+        q = attention_pool(h, self.course_score(h), course)
+
+        # r = [h ‖ q_e], [N, 2d]
+        r = torch.cat([h, q], dim=1)
+
+        # s_v = Σ_{e'∋v} r_{v,e'}, [N, 2d]
+        s = group_sum(r, user)[user]
+
+        # n_v = số khóa học của người học v, [N, 1]
+        n = torch.bincount(user)[user].unsqueeze(1)
+
+        # p = (s_v − r) / (n_v − 1), [N, 2d]
+        p = (s - r) / (n - 1).clamp(min=1)
+
+        # n_v = 1  ->  p = p_empty
+        p = torch.where(n > 1, p, self.p_empty)
+
+        # z = [h ‖ q_e ‖ p], [N, 4d]
+        z = torch.cat([h, q, p], dim=1)
+
+        # logit = W2 · Dropout(ReLU(W1·z + b1)) + b2, [N]
+        return self.head(z).squeeze(-1)
+
+
+class HGSDPAttLearner(nn.Module):
+    # Mean vs Attention: p là attention pooling trên các khóa khác của người học, phần còn lại như HG-SDP
+    def __init__(self, input_dim, hidden_dim, dropout):
+        super().__init__()
+        # W0, b0: D -> d
+        self.encoder = nn.Linear(input_dim, hidden_dim)
+
+        # p_empty: học được, dùng khi người học chỉ có 1 khóa, [2d]
+        self.p_empty = nn.Parameter(torch.zeros(2 * hidden_dim))
+
+        # W1, b1: 4d -> d, rồi W2, b2: d -> 1
+        self.head = nn.Sequential(
+            nn.Linear(4 * hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, 1),
+        )
+
+        # t_{v,e'} = bᵀ · tanh(W_b·r_{v,e'} + c_b), tạo sau cùng để các phần trên khởi tạo giống HG-SDP
+        self.learner_score = attention_score(2 * hidden_dim, hidden_dim)
+
+    def forward(self, x, course, user):
+        # h = x·W0 + b0, [N, d]
+        h = self.encoder(x)
+
+        # q_e = (1/|e|) · Σ_{u∈e} h_u, [N, d]
+        q = group_mean(h, course)[course]
+
+        # r = [h ‖ q_e], [N, 2d]
+        r = torch.cat([h, q], dim=1)
+
+        # p = Σ_{e'∋v, e'≠e} β_{e'} · r_{v,e'},  β_{e'} = softmax_{e'∋v, e'≠e}(t_{v,e'}), [N, 2d]
+        p = attention_pool_others(r, self.learner_score(r), user)
+
+        # n_v = số khóa học của người học v, [N, 1]
+        n = torch.bincount(user)[user].unsqueeze(1)
+
+        # n_v = 1  ->  p = p_empty
+        p = torch.where(n > 1, p, self.p_empty)
+
+        # z = [h ‖ q_e ‖ p], [N, 4d]
+        z = torch.cat([h, q, p], dim=1)
+
+        # logit = W2 · Dropout(ReLU(W1·z + b1)) + b2, [N]
+        return self.head(z).squeeze(-1)
+
+
+class HGSDPAtt(nn.Module):
+    # Mean vs Attention: attention pooling ở cả q_e (trong khóa) và p (các khóa khác của người học)
+    def __init__(self, input_dim, hidden_dim, dropout):
+        super().__init__()
+        # W0, b0: D -> d
+        self.encoder = nn.Linear(input_dim, hidden_dim)
+
+        # p_empty: học được, dùng khi người học chỉ có 1 khóa, [2d]
+        self.p_empty = nn.Parameter(torch.zeros(2 * hidden_dim))
+
+        # W1, b1: 4d -> d, rồi W2, b2: d -> 1
+        self.head = nn.Sequential(
+            nn.Linear(4 * hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, 1),
+        )
+
+        # s_u và t_{v,e'}, tạo sau cùng để các phần trên khởi tạo giống HG-SDP
+        self.course_score = attention_score(hidden_dim, hidden_dim)
+        self.learner_score = attention_score(2 * hidden_dim, hidden_dim)
+
+    def forward(self, x, course, user):
+        # h = x·W0 + b0, [N, d]
+        h = self.encoder(x)
+
+        # q_e = Σ_{u∈e} α_u · h_u,  α_u = softmax_{u∈e}(s_u), [N, d]
+        q = attention_pool(h, self.course_score(h), course)
+
+        # r = [h ‖ q_e], [N, 2d]
+        r = torch.cat([h, q], dim=1)
+
+        # p = Σ_{e'∋v, e'≠e} β_{e'} · r_{v,e'},  β_{e'} = softmax_{e'∋v, e'≠e}(t_{v,e'}), [N, 2d]
+        p = attention_pool_others(r, self.learner_score(r), user)
+
+        # n_v = số khóa học của người học v, [N, 1]
+        n = torch.bincount(user)[user].unsqueeze(1)
+
+        # n_v = 1  ->  p = p_empty
+        p = torch.where(n > 1, p, self.p_empty)
+
+        # z = [h ‖ q_e ‖ p], [N, 4d]
+        z = torch.cat([h, q, p], dim=1)
+
+        # logit = W2 · Dropout(ReLU(W1·z + b1)) + b2, [N]
+        return self.head(z).squeeze(-1)
+
+
+class HGSDPIncludeTarget(nn.Module):
+    # Include target (I1): p là trung bình trên mọi khóa của người học, kể cả khóa đang xét; không có p_empty
+    def __init__(self, input_dim, hidden_dim, dropout):
+        super().__init__()
+        # W0, b0: D -> d
+        self.encoder = nn.Linear(input_dim, hidden_dim)
+
+        # W1, b1: 4d -> d, rồi W2, b2: d -> 1
+        self.head = nn.Sequential(
+            nn.Linear(4 * hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, 1),
+        )
+
+    def forward(self, x, course, user):
+        # h = x·W0 + b0, [N, d]
+        h = self.encoder(x)
+
+        # q_e = (1/|e|) · Σ_{u∈e} h_u, [N, d]
+        q = group_mean(h, course)[course]
+
+        # r = [h ‖ q_e], [N, 2d]
+        r = torch.cat([h, q], dim=1)
+
+        # p = (1/n_v) · Σ_{e'∋v} r_{v,e'}, kể cả e' = e; n_v = 1 thì p = r, [N, 2d]
+        p = group_mean(r, user)[user]
+
+        # z = [h ‖ q_e ‖ p], [N, 4d]
+        z = torch.cat([h, q, p], dim=1)
+
+        # logit = W2 · Dropout(ReLU(W1·z + b1)) + b2, [N]
+        return self.head(z).squeeze(-1)
+
+
+class HGSDPIncludeTargetEmpty(nn.Module):
+    # Include target (I2): như I1 nhưng giữ p_empty khi người học chỉ có 1 khóa
+    def __init__(self, input_dim, hidden_dim, dropout):
+        super().__init__()
+        # W0, b0: D -> d
+        self.encoder = nn.Linear(input_dim, hidden_dim)
+
+        # p_empty: học được, dùng khi người học chỉ có 1 khóa, [2d]
+        self.p_empty = nn.Parameter(torch.zeros(2 * hidden_dim))
+
+        # W1, b1: 4d -> d, rồi W2, b2: d -> 1
+        self.head = nn.Sequential(
+            nn.Linear(4 * hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, 1),
+        )
+
+    def forward(self, x, course, user):
+        # h = x·W0 + b0, [N, d]
+        h = self.encoder(x)
+
+        # q_e = (1/|e|) · Σ_{u∈e} h_u, [N, d]
+        q = group_mean(h, course)[course]
+
+        # r = [h ‖ q_e], [N, 2d]
+        r = torch.cat([h, q], dim=1)
+
+        # p = (1/n_v) · Σ_{e'∋v} r_{v,e'}, kể cả e' = e, [N, 2d]
+        p = group_mean(r, user)[user]
+
+        # n_v = số khóa học của người học v, [N, 1]
+        n = torch.bincount(user)[user].unsqueeze(1)
+
+        # n_v = 1  ->  p = p_empty
+        p = torch.where(n > 1, p, self.p_empty)
+
+        # z = [h ‖ q_e ‖ p], [N, 4d]
+        z = torch.cat([h, q, p], dim=1)
 
         # logit = W2 · Dropout(ReLU(W1·z + b1)) + b2, [N]
         return self.head(z).squeeze(-1)

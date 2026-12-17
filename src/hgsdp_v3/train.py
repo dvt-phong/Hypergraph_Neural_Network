@@ -4,8 +4,9 @@ import torch
 from sklearn.metrics import roc_auc_score
 from torch.nn import functional as F
 
-from data import SEEDS, load_data, save_prediction
-from model import HGSDP, HGSDPNoCourse, HGSDPNoLearner
+from data import OUTPUT, SEEDS, load_data, save_prediction
+from model import (HGSDP, HGSDPAtt, HGSDPAttCourse, HGSDPAttLearner, HGSDPIncludeTarget,
+                   HGSDPIncludeTargetEmpty, HGSDPNoCourse, HGSDPNoEnrollment, HGSDPNoLearner)
 
 HIDDEN_DIM = 128
 DROPOUT = 0.3
@@ -20,6 +21,12 @@ MODELS = {
     "HG-SDP": HGSDP,                        # z = [h ‖ q_e ‖ p]
     "HG-SDP_noLearner": HGSDPNoLearner,     # z = [h ‖ q_e]
     "HG-SDP_noCourse": HGSDPNoCourse,       # z = [h ‖ mean h ở các khóa khác]
+    "HG-SDP_noEnrollment": HGSDPNoEnrollment,       # z = [q_e ‖ p]
+    "HG-SDP_attCourse": HGSDPAttCourse,             # q_e = attention trong khóa
+    "HG-SDP_attLearner": HGSDPAttLearner,           # p = attention trên các khóa khác
+    "HG-SDP_att": HGSDPAtt,                         # attention ở cả q_e và p
+    "HG-SDP_include": HGSDPIncludeTarget,           # p = mean mọi khóa, kể cả e, không p_empty
+    "HG-SDP_includeEmpty": HGSDPIncludeTargetEmpty, # p = mean mọi khóa, kể cả e, có p_empty
 }
 
 
@@ -77,8 +84,17 @@ def train_one_seed(name, model_class, seed):
     prob = predict(model, x, course, user)[test]
     save_prediction(name, seed, test.numpy(), y[test].numpy(), prob)
 
+    # lưu trọng số tốt nhất và epoch của nó, để phân tích sau và kiểm tra có chạm EPOCHS không
+    torch.save({"weights": best_weights, "best_epoch": best_epoch, "val_auc": best_auc},
+               OUTPUT / name / f"seed{seed}.pt")
+    print(f"{name} seed {seed}: best epoch {best_epoch}, dừng ở epoch {epoch}", flush=True)
+
 
 if __name__ == "__main__":
     for name, model_class in MODELS.items():
         for seed in SEEDS:
+            # đã có kết quả thì bỏ qua, không chạy lại
+            if (OUTPUT / name / f"seed{seed}.npz").exists():
+                print(f"{name} seed {seed}: đã có, bỏ qua", flush=True)
+                continue
             train_one_seed(name, model_class, seed)
