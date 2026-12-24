@@ -38,7 +38,8 @@ for name, model_class in MODELS.items():
     torch.manual_seed(1)
     model = model_class(x.shape[1], HIDDEN_DIM, DROPOUT).to(DEVICE)
 
-    if name.startswith("HG-SDP_att"):
+    # attention lúc a = 0 và zeroEmpty (p_empty của HG-SDP khởi tạo bằng 0) phải cho đúng logit của HG-SDP
+    if name.startswith("HG-SDP_att") or name == "HG-SDP_zeroEmpty":
         model.eval()
         with torch.no_grad():
             gap = (model(x, course, user) - logit_full).abs().max().item()

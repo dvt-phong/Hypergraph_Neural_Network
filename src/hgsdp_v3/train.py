@@ -6,7 +6,8 @@ from torch.nn import functional as F
 
 from data import OUTPUT, SEEDS, load_data, save_prediction
 from model import (HGSDP, HGSDPAtt, HGSDPAttCourse, HGSDPAttLearner, HGSDPCausal, HGSDPFlag, HGSDPIncludeCount,
-                   HGSDPIncludeTarget, HGSDPIncludeTargetEmpty, HGSDPNoCourse, HGSDPNoEnrollment, HGSDPNoLearner)
+                   HGSDPIncludeTarget, HGSDPIncludeTargetEmpty, HGSDPNoCourse, HGSDPNoEnrollment, HGSDPNoLearner,
+                   HGSDPZeroEmpty)
 
 HIDDEN_DIM = 128
 DROPOUT = 0.3
@@ -28,6 +29,7 @@ MODELS = {
     "HG-SDP_include": HGSDPIncludeTarget,           # p = mean mọi khóa, kể cả e, không p_empty
     "HG-SDP_includeEmpty": HGSDPIncludeTargetEmpty, # p = mean mọi khóa, kể cả e, có p_empty
     "HG-SDP_includeCount": HGSDPIncludeCount,       # p = mean mọi khóa, kể cả e, thêm log n_v, không p_empty
+    "HG-SDP_zeroEmpty": HGSDPZeroEmpty,             # p = mean các khóa khác, = 0 khi chỉ có 1 khóa
     "HG-SDP_flag": HGSDPFlag,                       # z = [h ‖ q_e ‖ cờ có khóa khác]
     "HG-SDP_causal": HGSDPCausal,                   # p chỉ từ các khóa bắt đầu trước hoặc cùng lúc
 }

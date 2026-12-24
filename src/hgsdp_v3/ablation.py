@@ -17,7 +17,7 @@ FULL = "HG-SDP"
 GROUPS = {
     "ablation": ["HG-SDP_noEnrollment", "HG-SDP_noCourse", "HG-SDP_noLearner"],
     "mean_vs_attention": ["HG-SDP_attCourse", "HG-SDP_attLearner", "HG-SDP_att"],
-    "include_vs_exclude": ["HG-SDP_include", "HG-SDP_includeEmpty", "HG-SDP_includeCount"],
+    "include_vs_exclude": ["HG-SDP_include", "HG-SDP_includeEmpty", "HG-SDP_includeCount", "HG-SDP_zeroEmpty"],
     "learner_context": ["HG-SDP_flag", "HG-SDP_causal", "HG-SDP_noLearner"],
 }
 
