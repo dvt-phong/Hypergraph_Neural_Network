@@ -464,6 +464,44 @@ class HGSDPIncludeTargetEmpty(nn.Module):
         return self.head(z).squeeze(-1)
 
 
+class HGSDPIncludeCount(nn.Module):
+    # Include target + số khóa (I3): p = mean mọi khóa của người học, kể cả khóa đang xét (như user mean của CFIN);
+    # không có p_empty, thay bằng log n_v (như user_enroll_num của CFIN), z = [h ‖ q_e ‖ p ‖ log n_v]
+    def __init__(self, input_dim, hidden_dim, dropout):
+        super().__init__()
+        # W0, b0: D -> d
+        self.encoder = nn.Linear(input_dim, hidden_dim)
+
+        # W1, b1: 4d + 1 -> d, rồi W2, b2: d -> 1
+        self.head = nn.Sequential(
+            nn.Linear(4 * hidden_dim + 1, hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, 1),
+        )
+
+    def forward(self, x, course, user):
+        # h = x·W0 + b0, [N, d]
+        h = self.encoder(x)
+
+        # q_e = (1/|e|) · Σ_{u∈e} h_u, [N, d]
+        q = group_mean(h, course)[course]
+
+        # r = [h ‖ q_e], [N, 2d]
+        r = torch.cat([h, q], dim=1)
+
+        # p = (1/n_v) · Σ_{e'∋v} r_{v,e'}, kể cả e' = e; n_v = 1 thì p = r, [N, 2d]
+        p = group_mean(r, user)[user]
+
+        # c = log n_v, n_v = số khóa học của người học v; n_v = 1 thì c = 0, [N, 1]
+        c = torch.log(torch.bincount(user)[user].unsqueeze(1).float())
+
+        # z = [h ‖ q_e ‖ p ‖ c], [N, 4d + 1]
+        z = torch.cat([h, q, p, c], dim=1)
+
+        # logit = W2 · Dropout(ReLU(W1·z + b1)) + b2, [N]
+        return self.head(z).squeeze(-1)
+
 
 class HGSDPFlag(nn.Module):
     # Thay p bằng cờ f = 1 nếu người học có khóa khác, 0 nếu không, z = [h ‖ q_e ‖ f]
