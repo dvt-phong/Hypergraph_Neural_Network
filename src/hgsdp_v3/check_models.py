@@ -1,7 +1,7 @@
 import torch
 
 from data import load_data
-from model import HGSDP, HGSDPCausal, attention_pool, attention_pool_others, group_mean
+from model import HGSDP, HGSDPCausal, HGSDPContextH, HGSDPContextQ, attention_pool, attention_pool_others, group_mean
 from train import DEVICE, DROPOUT, HIDDEN_DIM, MODELS
 
 torch.manual_seed(0)
@@ -89,4 +89,27 @@ with torch.no_grad():
     gap = (causal(x, course, user) - logit_full).abs().max().item()
 assert gap < 1e-4, f"causal với start = 0 khác HG-SDP {gap:.2e}"
 print(f"4) causal với mọi start bằng nhau = HG-SDP (lệch {gap:.1e})")
+
+# 5) p chỉ có h / chỉ có q: HG-SDP với các cột W1 của nửa còn lại trong p bằng 0 phải cho đúng logit đó
+#    W1 của HG-SDP nhân với [h ‖ q_e ‖ mean h ‖ mean q_e'], mỗi phần d cột
+d = HIDDEN_DIM
+for name, model_class, kept, dropped in [("contextH", HGSDPContextH, slice(2 * d, 3 * d), slice(3 * d, 4 * d)),
+                                         ("contextQ", HGSDPContextQ, slice(3 * d, 4 * d), slice(2 * d, 3 * d))]:
+    torch.manual_seed(1)
+    full = HGSDP(x.shape[1], HIDDEN_DIM, DROPOUT).to(DEVICE).eval()
+    part = model_class(x.shape[1], HIDDEN_DIM, DROPOUT).to(DEVICE).eval()
+    with torch.no_grad():
+        # p_empty khác 0 để kiểm tra cả người học chỉ có 1 khóa
+        full.p_empty.normal_()
+        full.head[0].weight[:, dropped] = 0
+
+        # chép trọng số của HG-SDP sang, bỏ các cột bằng 0
+        part.encoder.load_state_dict(full.encoder.state_dict())
+        part.p_empty.copy_(full.p_empty[kept.start - 2 * d:kept.stop - 2 * d])
+        part.head[0].weight.copy_(torch.cat([full.head[0].weight[:, :2 * d], full.head[0].weight[:, kept]], dim=1))
+        part.head[0].bias.copy_(full.head[0].bias)
+        part.head[3].load_state_dict(full.head[3].state_dict())
+        gap = (part(x, course, user) - full(x, course, user)).abs().max().item()
+    assert gap < 1e-3, f"{name} khác HG-SDP bỏ nửa p {gap:.2e}"
+    print(f"5) {name} = HG-SDP bỏ nửa còn lại của p (lệch {gap:.1e})")
 print("KIỂM TRA XONG")
