@@ -19,7 +19,8 @@ for dataset in xuetangx oulad; do
     # đặt DATASET trong data.py
     sed -i "s/^DATASET = \"[a-z]*\"/DATASET = \"$dataset\"/" data.py
     echo "=== $(date '+%F %T') $dataset: kiểm tra mô hình ==="
-    python check_models.py > "$LOG/check_$dataset.log" 2>&1 || { cat "$LOG/check_$dataset.log"; exit 1; }
+    # kiểm tra trên CPU: mô hình attention cần ~4.7 GiB, GPU dùng chung có thể không đủ
+    CUDA_VISIBLE_DEVICES="" python check_models.py > "$LOG/check_$dataset.log" 2>&1 || { cat "$LOG/check_$dataset.log"; exit 1; }
     tail -n 1 "$LOG/check_$dataset.log"
 
     echo "=== $(date '+%F %T') $dataset: train ==="
